@@ -32,6 +32,8 @@ _SETTINGS_ENV_KEYS = (
     "ZIFANG_DEMO_COOKIE_NAME",
     "CORS_ORIGINS",
     "ZIFANG_CORS_ORIGINS",
+    "STATIC_DIR",
+    "ZIFANG_STATIC_DIR",
 )
 
 
@@ -54,6 +56,7 @@ def test_settings_defaults_without_env_file(clean_settings_env: None) -> None:
     assert cfg.demo_session_ttl_hours == 24
     assert cfg.demo_cookie_name == "zifang_demo_session"
     assert cfg.cors_origins == DEFAULT_CORS_ORIGINS
+    assert cfg.static_dir is None
 
 
 def test_settings_loads_dotenv_and_env_overrides_dotenv(
@@ -195,3 +198,23 @@ def test_settings_rejects_invalid_direct_types(clean_settings_env: None) -> None
         Settings(database_url=123)  # type: ignore[arg-type]
     with pytest.raises(ValidationError):
         Settings(demo_cookie_name=123)  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        Settings(static_dir=123)  # type: ignore[arg-type]
+
+
+def test_settings_static_dir_parsing_and_alias(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    clean_settings_env: None,
+) -> None:
+    monkeypatch.setenv("STATIC_DIR", "   ")
+    assert Settings.from_env(env_file=None).static_dir is None
+
+    monkeypatch.setenv("STATIC_DIR", str(tmp_path))
+    assert Settings.from_env(env_file=None).static_dir == tmp_path
+
+    monkeypatch.delenv("STATIC_DIR")
+    monkeypatch.setenv("ZIFANG_STATIC_DIR", str(tmp_path / "dist"))
+    assert Settings.from_env(env_file=None).static_dir == tmp_path / "dist"
+
+    assert Settings(static_dir=tmp_path).static_dir == tmp_path

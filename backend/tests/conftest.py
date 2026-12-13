@@ -57,6 +57,7 @@ class ClientFactory(Protocol):
         app_mode: AppMode = "self_hosted",
         env: EnvName = "dev",
         demo_session_ttl_hours: int = 24,
+        static_dir: Path | None = None,
     ) -> TestClient: ...
 
 
@@ -112,6 +113,7 @@ def make_client(db_engine: Engine, clean_db: None) -> Iterator[ClientFactory]:
             app_mode: AppMode = "self_hosted",
             env: EnvName = "dev",
             demo_session_ttl_hours: int = 24,
+            static_dir: Path | None = None,
         ) -> TestClient:
             settings = Settings(
                 env=env,
@@ -120,6 +122,7 @@ def make_client(db_engine: Engine, clean_db: None) -> Iterator[ClientFactory]:
                 database_url=base_settings.database_url,
                 demo_session_ttl_hours=demo_session_ttl_hours,
                 cors_origins=cors_origins,
+                static_dir=static_dir,
             )
             app = create_app(
                 settings=settings,
