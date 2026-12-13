@@ -146,6 +146,10 @@ class Settings(BaseSettings):
         default=DEFAULT_CORS_ORIGINS,
         validation_alias=AliasChoices("CORS_ORIGINS", "ZIFANG_CORS_ORIGINS"),
     )
+    static_dir: Path | None = Field(
+        default=None,
+        validation_alias=AliasChoices("STATIC_DIR", "ZIFANG_STATIC_DIR"),
+    )
 
     @field_validator("env", "app_mode", mode="before")
     @classmethod
@@ -177,6 +181,20 @@ class Settings(BaseSettings):
         if isinstance(value, str):
             return value.strip().upper()
         return value
+
+    @field_validator("static_dir", mode="before")
+    @classmethod
+    def _normalize_static_dir(cls, value: Any) -> Path | None:
+        if value is None:
+            return None
+        if isinstance(value, Path):
+            return value
+        if isinstance(value, str):
+            stripped = value.strip()
+            if not stripped:
+                return None
+            return Path(stripped)
+        raise ValueError("STATIC_DIR must be a path string or Path")
 
     @field_validator("cors_origins", mode="before")
     @classmethod

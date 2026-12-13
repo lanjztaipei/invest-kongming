@@ -5,11 +5,13 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import Engine
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -36,6 +38,70 @@ HTTP_STATUS_CODE_MAP: dict[int, str] = {
     409: "BASE_LOT_EXISTS",
     422: "VALIDATION_ERROR",
 }
+
+_SPA_RESERVED_ROOTS: frozenset[str] = frozenset(
+    {"api", "assets", "docs", "redoc", "openapi.json", "health"}
+)
+_SPA_INDEX_HEADERS: dict[str, str] = {"Cache-Control": "no-cache"}
+
+
+def _has_unsafe_path_segments(path: str) -> bool:
+    if "\x00" in path or "\\" in path:
+        return True
+    return any(segment in {".", ".."} for segment in path.split("/"))
+
+
+def _is_reserved_spa_path(path: str) -> bool:
+    cleaned = path.lstrip("/")
+    if not cleaned:
+        return False
+    first_segment = cleaned.split("/", 1)[0]
+    return first_segment in _SPA_RESERVED_ROOTS
+
+
+def _mount_spa_static(application: FastAPI, static_dir: Path | None) -> bool:
+    if static_dir is None:
+        return False
+
+    static_root = static_dir.resolve()
+    index_file = static_root / "index.html"
+    if not static_root.is_dir() or not index_file.is_file():
+        logger.warning(
+            "STATIC_DIR %s does not contain index.html; running in API-only mode",
+            static_dir,
+        )
+        return False
+
+    assets_dir = static_root / "assets"
+    if assets_dir.is_dir():
+        application.mount(
+            "/assets",
+            StaticFiles(directory=assets_dir),
+            name="spa-assets",
+        )
+
+    @application.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
+    def serve_spa_index() -> FileResponse:
+        return FileResponse(index_file, headers=_SPA_INDEX_HEADERS)
+
+    @application.api_route("/{full_path:path}", methods=["GET", "HEAD"], include_in_schema=False)
+    def serve_spa_fallback(full_path: str) -> FileResponse:
+        if _is_reserved_spa_path(full_path) or _has_unsafe_path_segments(full_path):
+            raise StarletteHTTPException(status_code=404, detail="Not Found")
+
+        cleaned = full_path.lstrip("/")
+        if cleaned:
+            candidate = (static_root / cleaned).resolve()
+            if not candidate.is_relative_to(static_root):
+                raise StarletteHTTPException(status_code=404, detail="Not Found")
+            if candidate.is_file():
+                if candidate == index_file:
+                    return FileResponse(index_file, headers=_SPA_INDEX_HEADERS)
+                return FileResponse(candidate)
+
+        return FileResponse(index_file, headers=_SPA_INDEX_HEADERS)
+
+    return True
 
 
 def _configure_logging(app_settings: Settings) -> None:
@@ -103,10 +169,11 @@ def create_app(
             ttl_hours=resolved_settings.demo_session_ttl_hours,
         )
         logger.info(
-            "Quant Zifang API started (env=%s, app_mode=%s, log_level=%s)",
+            "Quant Zifang API started (env=%s, app_mode=%s, log_level=%s, spa_static=%s)",
             resolved_settings.env,
             resolved_settings.app_mode,
             resolved_settings.log_level,
+            spa_static_enabled,
         )
         try:
             yield
@@ -174,6 +241,8 @@ def create_app(
     application.include_router(calculator.router, prefix="/api/v1")
     application.include_router(holdings.router, prefix="/api/v1")
     application.include_router(orders.router, prefix="/api/v1")
+
+    spa_static_enabled = _mount_spa_static(application, resolved_settings.static_dir)
 
     return application
 
