@@ -51,7 +51,7 @@ jobs:
               - '.github/workflows/ci.yml'
 
   lint:
-    name: Backend Lint & Format (Ruff)
+    name: Lint & Format (Ruff)
     needs: changes
     if: needs.changes.outputs.backend == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
@@ -70,7 +70,7 @@ jobs:
       - run: uv run ruff format --check app tests alembic
 
   typecheck:
-    name: Backend Type Check (Mypy)
+    name: Type Check (Mypy)
     needs: changes
     if: needs.changes.outputs.backend == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
@@ -88,7 +88,7 @@ jobs:
       - run: uv run mypy app tests
 
   test:
-    name: Backend Tests & Coverage (Pytest)
+    name: Tests & Coverage (Pytest)
     needs: changes
     if: needs.changes.outputs.backend == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
@@ -132,7 +132,7 @@ jobs:
           retention-days: 7
 
   security:
-    name: Backend Dependency Audit (pip-audit)
+    name: Dependency Audit (pip-audit)
     needs: changes
     if: needs.changes.outputs.backend == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
