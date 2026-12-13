@@ -1,4 +1,4 @@
-name: Backend CI
+name: CI
 
 on:
   push:
@@ -22,24 +22,38 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      code: ${{ steps.filter.outputs.code }}
+      backend: ${{ steps.filter.outputs.backend }}
+      frontend: ${{ steps.filter.outputs.frontend }}
+      docker: ${{ steps.filter.outputs.docker }}
     steps:
       - uses: actions/checkout@v7
       - uses: dorny/paths-filter@v3
         id: filter
         with:
           filters: |
-            code:
-              - '**'
-              - '!*.md'
-              - '!**/*.md'
-              - '!LICENSE'
-              - '!docs/**'
+            backend:
+              - 'backend/**'
+              - '!backend/entrypoint.sh'
+              - '!backend/**/*.md'
+              - '.github/workflows/ci.yml'
+            frontend:
+              - 'frontend/**'
+              - '!frontend/**/*.md'
+              - '.github/workflows/ci.yml'
+            docker:
+              - 'Dockerfile'
+              - '.dockerignore'
+              - 'backend/**'
+              - '!backend/tests/**'
+              - '!backend/**/*.md'
+              - 'frontend/**'
+              - '!frontend/**/*.md'
+              - '.github/workflows/ci.yml'
 
   lint:
     name: Lint & Format (Ruff)
     needs: changes
-    if: needs.changes.outputs.code == 'true' || github.event_name == 'workflow_dispatch'
+    if: needs.changes.outputs.backend == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -58,7 +72,7 @@ jobs:
   typecheck:
     name: Type Check (Mypy)
     needs: changes
-    if: needs.changes.outputs.code == 'true' || github.event_name == 'workflow_dispatch'
+    if: needs.changes.outputs.backend == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -76,7 +90,7 @@ jobs:
   test:
     name: Tests & Coverage (Pytest)
     needs: changes
-    if: needs.changes.outputs.code == 'true' || github.event_name == 'workflow_dispatch'
+    if: needs.changes.outputs.backend == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -120,7 +134,7 @@ jobs:
   security:
     name: Dependency Audit (pip-audit)
     needs: changes
-    if: needs.changes.outputs.code == 'true' || github.event_name == 'workflow_dispatch'
+    if: needs.changes.outputs.backend == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -134,3 +148,109 @@ jobs:
       - run: uv python install
       - run: uv sync --frozen
       - run: uv run pip-audit --strict
+
+  frontend:
+    name: Frontend Checks & Build (Node 22)
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: "frontend/package-lock.json"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run test
+      - run: npm run build
+
+  docker:
+    name: Docker Build & Smoke Test
+    needs: changes
+    if: needs.changes.outputs.docker == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: quant_zifang
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d quant_zifang"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build single-container image
+        run: docker build -t quant-zifang:ci .
+      - name: Run container smoke test against PostgreSQL
+        run: |
+          set -euo pipefail
+
+          docker run -d --name quant-zifang-ci \
+            --network host \
+            -e ENV=dev \
+            -e APP_MODE=demo \
+            -e PORT=8080 \
+            -e DATABASE_URL="postgresql+psycopg://postgres:postgres@127.0.0.1:5432/quant_zifang" \
+            -e CORS_ORIGINS="http://localhost:8080,http://127.0.0.1:8080" \
+            quant-zifang:ci
+
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/health >/dev/null 2>&1; then
+              break
+            fi
+            if [ "${i}" -eq 30 ]; then
+              echo "Container failed to become healthy within 30s"
+              exit 1
+            fi
+            sleep 1
+          done
+
+          uid="$(docker exec quant-zifang-ci id -u)"
+          echo "Container UID: ${uid}"
+          test "${uid}" != "0"
+
+          health_body="$(curl -fsS http://127.0.0.1:8080/health)"
+          echo "/health -> ${health_body}"
+          printf '%s\n' "${health_body}" | grep -q '"status":"ok"'
+
+          root_html="$(curl -fsS http://127.0.0.1:8080/)"
+          printf '%s\n' "${root_html}" | grep -qi "<!doctype html>"
+
+          orders_html="$(curl -fsS http://127.0.0.1:8080/orders)"
+          printf '%s\n' "${orders_html}" | grep -qi "<!doctype html>"
+
+          meta_body="$(curl -fsS http://127.0.0.1:8080/api/v1/meta)"
+          echo "/api/v1/meta -> ${meta_body}"
+          printf '%s\n' "${meta_body}" | grep -q '"app_mode":"demo"'
+
+          holdings_headers="$(mktemp)"
+          holdings_body="$(curl -fsS -D "${holdings_headers}" http://127.0.0.1:8080/api/v1/holdings)"
+          echo "/api/v1/holdings -> ${holdings_body}"
+          grep -qi "^set-cookie: zifang_demo_session=.*httponly" "${holdings_headers}"
+          printf '%s\n' "${holdings_body}" | grep -q '"AAPL"'
+          rm -f "${holdings_headers}"
+
+          unknown_status="$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8080/api/v1/unknown)"
+          echo "/api/v1/unknown -> HTTP ${unknown_status}"
+          test "${unknown_status}" = "404"
+      - name: Dump logs on failure and clean up container
+        if: always()
+        run: |
+          if docker ps -a --format '{{.Names}}' | grep -qx 'quant-zifang-ci'; then
+            if [ "${{ job.status }}" != "success" ]; then
+              docker logs quant-zifang-ci || true
+            fi
+            docker rm -f quant-zifang-ci || true
+          fi

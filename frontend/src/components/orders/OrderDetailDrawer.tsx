@@ -186,7 +186,7 @@ export function OrderDetailDrawer({
   const auditSteps = order
     ? [
         { label: "建立草稿 / 入列（created_at）", time: order.created_at },
-        { label: "進入待審（reviewed_at）", time: order.reviewed_at },
+        { label: "完成人工覆核（reviewed_at）", time: order.reviewed_at },
         { label: "人工確認送單（submitted_at）", time: order.submitted_at },
         { label: "成交確認（filled_at）", time: order.filled_at },
         { label: "撤銷紀錄（cancelled_at）", time: order.cancelled_at },

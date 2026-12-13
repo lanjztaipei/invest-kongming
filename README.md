@@ -7,14 +7,20 @@
 ## 規格與文件
 
 - **現行後端規格（Living Spec）**：[docs/backend-spec.md](docs/backend-spec.md)（完整策略公式、捨入規則、API 契約與設計決策紀錄，隨程式碼同步維護）
+- **雲端部署指引（GCP Cloud Run + Cloud SQL）**：[docs/cloud-run-deploy.md](docs/cloud-run-deploy.md)（首次建置、Secret Manager、Unix Socket 連線與 Billing Budget Alert 成本控管）
 
 ## 專案架構
 
 ```text
 docs/
-└── backend-spec.md      # 現行後端規格與設計決策紀錄（Single Source of Truth）
+├── backend-spec.md      # 現行後端規格與設計決策紀錄（Single Source of Truth）
+└── cloud-run-deploy.md  # GCP Cloud Run + Cloud SQL 公開 Demo 部署與成本控管指引
+deploy/
+└── cloudrun-deploy.sh   # 參數化 Cloud Build + Cloud Run 單容器部署腳本
+Dockerfile               # Multi-stage 單容器映像（Node 22 編譯前端 + Python 3.12 執行 FastAPI）
+.dockerignore            # Docker build context 排除清單
 backend/
-├── alembic/             # Alembic 資料庫版本化遷移（0001_initial_schema.py）
+├── alembic/             # Alembic 資料庫版本化遷移（0001_initial_schema.py、0002_add_stop_limit_slippage.py）
 ├── app/
 │   ├── core/            # 純函式策略核心（Decimal prec=40、XNYS 日曆、Wilder ATR、VAG Grid 與結算運算）
 │   ├── db/              # SQLAlchemy 2.0 Typed ORM（PostgreSQL NUMERIC）與連線池
@@ -23,10 +29,11 @@ backend/
 │   ├── brokers/         # 全 async BrokerAdapter Protocol 與 MockBrokerAdapter（父子單與冪等送單）
 │   ├── schemas/         # FastAPI Pydantic 請求/回應模型（Decimal 一律字串輸出）
 │   ├── routers/         # /api/v1/meta、/demo/reset、/market、/calculator、/holdings、/orders
-│   ├── config.py        # pydantic-settings 環境設定（ENV、APP_MODE、DATABASE_URL、CORS_ORIGINS 等）
+│   ├── config.py        # pydantic-settings 環境設定（ENV、APP_MODE、DATABASE_URL、STATIC_DIR 等）
 │   ├── dependencies.py  # FastAPI Request-scoped 依賴注入（session_id 隔離）
-│   └── main.py          # FastAPI 應用工廠、lifespan 生命週期、CORS 與統一錯誤處理
-├── tests/               # pytest 測試（PostgreSQL 實測 + 行情全 mock，涵蓋黃金案例與 API 守衛）
+│   └── main.py          # FastAPI 應用工廠、lifespan、CORS、靜態 SPA 託管與統一錯誤處理
+├── tests/               # pytest 測試（PostgreSQL 實測 + 行情全 mock，涵蓋黃金案例、API 守衛與 SPA 託管）
+├── entrypoint.sh        # 容器啟動腳本（alembic upgrade head + exec uvicorn PID 1）
 ├── .python-version      # 鎖定 Python 版本（3.12）
 ├── pyproject.toml       # 專案依賴、dev 依賴與 pytest 設定（單一真相來源）
 └── uv.lock              # 精確套件版本鎖定檔
@@ -145,6 +152,33 @@ npm run test
 npm run build
 npm audit
 ```
+
+## 單容器 Docker 本機試跑與雲端部署
+
+### 本機單容器試跑（FastAPI 同源託管前端 SPA）
+
+確認本機 PostgreSQL 容器 `quant-zifang-pg-dev` 已啟動後，在專案根目錄執行：
+
+```powershell
+# 1. 建置 Multi-stage 單容器映像
+docker build -t quant-zifang:local .
+
+# 2. 以 Demo 模式啟動（自動執行 alembic upgrade head 並託管前端靜態檔）
+docker run -d --name quant-zifang-local `
+  -p 127.0.0.1:8080:8080 `
+  -e ENV=dev `
+  -e APP_MODE=demo `
+  -e PORT=8080 `
+  -e DATABASE_URL="postgresql+psycopg://postgres:postgres@host.docker.internal:5432/quant_zifang" `
+  -e CORS_ORIGINS="http://localhost:8080,http://127.0.0.1:8080" `
+  quant-zifang:local
+```
+
+開啟 `http://127.0.0.1:8080` 即可使用單容器完整全端介面；驗證完畢可執行 `docker stop quant-zifang-local; docker rm quant-zifang-local` 清理容器。
+
+### GCP Cloud Run + Cloud SQL 公開 Demo 部署
+
+完整首次建置、Secret Manager、Unix Domain Socket 連線、Billing Budget Alert 成本控管與 [deploy/cloudrun-deploy.sh](deploy/cloudrun-deploy.sh) 使用方式，請見 [docs/cloud-run-deploy.md](docs/cloud-run-deploy.md)。
 
 ## API 端點總覽（前綴 `/api/v1`）
 

@@ -1,0 +1,39 @@
+# Version control & IDE
+.git
+.gitignore
+.github
+.vscode
+.idea
+
+# Python / Backend environments, caches & test artifacts
+**/.venv
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+backend/coverage.xml
+backend/.coverage
+backend/htmlcov
+backend/data
+backend/tests
+
+# Frontend dependencies, local build outputs & caches
+frontend/node_modules
+frontend/dist
+frontend/coverage
+frontend/.vite
+
+# Secrets & local environment files (keep template only)
+.env
+.env.*
+**/.env
+**/.env.*
+!.env.example
+
+# Docs, test cases & container orchestration files
+test_cases
+docs
+*.md
+Dockerfile*
+docker-compose*.yml
