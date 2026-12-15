@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from decimal import Decimal
 from typing import cast
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -35,6 +35,7 @@ from app.core.errors import (
     IdempotencyConflictError,
     NotFoundError,
     OrderStateError,
+    QuotaExceededError,
     ValidationError,
 )
 from app.core.strategy import validate_symbol
@@ -115,10 +116,12 @@ class MockBrokerAdapter:
         *,
         session_id: str = DEFAULT_SESSION_ID,
         clock: Clock | None = None,
+        max_orders: int | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._session_id = session_id
         self._clock: Clock = clock or SystemClock()
+        self._max_orders = max_orders
 
     @property
     def broker_name(self) -> BrokerName:
@@ -166,6 +169,21 @@ class MockBrokerAdapter:
 
         now = self._clock.now()
         with self._session_factory() as db:
+            if self._max_orders is not None:
+                current_orders = (
+                    db.scalar(
+                        select(func.count(OrderModel.id)).where(
+                            OrderModel.session_id == self._session_id
+                        )
+                    )
+                    or 0
+                )
+                if current_orders + len(normalized) > self._max_orders:
+                    raise QuotaExceededError(
+                        f"Demo 模式每個 Session 最多僅支援 {self._max_orders} 筆訂單紀錄，"
+                        "請先重置範例資料"
+                    )
+
             # Verify any referenced existing parent_order_id belongs to this session and symbol
             existing_parents: dict[str, OrderModel] = {}
             for item in normalized:

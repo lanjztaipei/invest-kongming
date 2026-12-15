@@ -179,12 +179,14 @@ SERVICE_ACCOUNT="${SA_EMAIL}" \
 
 腳本會依序完成：
 1. 透過 Cloud Build 在雲端建置 `Dockerfile` 並推送至 Artifact Registry（以 Git short SHA 標記版本）。
-2. 部署至 Cloud Run（`ENV=prod`、`APP_MODE=demo`、`RUN_MIGRATIONS=true`、`--min-instances=1`、`--max-instances=3`、`--memory=1Gi`、`--add-cloudsql-instances`、`--set-secrets="DATABASE_URL=..."`、`--allow-unauthenticated`）。
+2. 部署至 Cloud Run（`ENV=prod`、`APP_MODE=demo`、`RUN_MIGRATIONS=true`、`FORWARDED_ALLOW_IPS=*`、`--min-instances=1`、`--max-instances=3`、`--memory=1Gi`、`--add-cloudsql-instances`、`--set-secrets="DATABASE_URL=..."`、`--allow-unauthenticated`）。
 3. 印出公開 HTTPS 網址並驗證 `/health`。
 
-### 3.2 設定 `CORS_ORIGINS`（首次取得公開網址後執行一次）
+### 3.2 CORS 設定說明（單容器同源預設已收緊）
 
-`backend/app/config.py` 要求 `CORS_ORIGINS` 須為 `http(s)://host[:port]`（不可帶結尾斜線或萬用字元 `*`）。首次部署取得網址（例如 `https://quant-zifang-xxxx-de.a.run.app`）後，補上 `CORS_ORIGINS` 更新服務（無須重建映像）：
+在 `ENV=prod` 且未設定 `CORS_ORIGINS` 時，後端預設為**空清單（僅允許單容器同源，不開放任何跨站 CORS）**，無需額外設定即可安全對外提供服務。
+
+僅當未來需要讓**外部獨立網域前端**跨站呼叫此 API 時，再透過以下指令顯式設定 `CORS_ORIGINS`（須為 `http(s)://host[:port]`，不可帶結尾斜線或萬用字元 `*`）：
 
 ```bash
 export SERVICE_URL="$(gcloud run services describe "${SERVICE_NAME}" \

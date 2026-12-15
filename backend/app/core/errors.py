@@ -67,3 +67,27 @@ class IdempotencyConflictError(DomainError):
 
     status_code = 409
     code = "IDEMPOTENCY_CONFLICT"
+
+
+class RateLimitExceededError(DomainError):
+    """HTTP 429 error when a client exceeds configured rate limits."""
+
+    status_code = 429
+    code = "RATE_LIMITED"
+
+    def __init__(
+        self,
+        message: str = "請求過於頻繁，請稍後再試",
+        *,
+        retry_after_seconds: int | None = None,
+        code: str | None = None,
+    ) -> None:
+        super().__init__(message, code=code)
+        self.retry_after_seconds = retry_after_seconds
+
+
+class QuotaExceededError(DomainError):
+    """HTTP 403 error when a demo session exceeds configured storage capacity limits."""
+
+    status_code = 403
+    code = "DEMO_QUOTA_EXCEEDED"

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Annotated, Any, Final, Literal
 from urllib.parse import parse_qs, urlsplit
 
-from pydantic import AliasChoices, Field, field_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 _BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -142,8 +142,85 @@ class Settings(BaseSettings):
         default="zifang_demo_session",
         validation_alias=AliasChoices("DEMO_COOKIE_NAME", "ZIFANG_DEMO_COOKIE_NAME"),
     )
+    demo_max_active_sessions: int = Field(
+        default=500,
+        ge=1,
+        le=100000,
+        validation_alias=AliasChoices(
+            "DEMO_MAX_ACTIVE_SESSIONS", "ZIFANG_DEMO_MAX_ACTIVE_SESSIONS"
+        ),
+    )
+    demo_max_symbols_per_session: int = Field(
+        default=20,
+        ge=1,
+        le=1000,
+        validation_alias=AliasChoices(
+            "DEMO_MAX_SYMBOLS_PER_SESSION", "ZIFANG_DEMO_MAX_SYMBOLS_PER_SESSION"
+        ),
+    )
+    demo_max_lots_per_symbol: int = Field(
+        default=100,
+        ge=1,
+        le=10000,
+        validation_alias=AliasChoices(
+            "DEMO_MAX_LOTS_PER_SYMBOL", "ZIFANG_DEMO_MAX_LOTS_PER_SYMBOL"
+        ),
+    )
+    demo_max_orders_per_session: int = Field(
+        default=200,
+        ge=1,
+        le=10000,
+        validation_alias=AliasChoices(
+            "DEMO_MAX_ORDERS_PER_SESSION", "ZIFANG_DEMO_MAX_ORDERS_PER_SESSION"
+        ),
+    )
+    rate_limit_enabled: bool = Field(
+        default=True,
+        validation_alias=AliasChoices("RATE_LIMIT_ENABLED", "ZIFANG_RATE_LIMIT_ENABLED"),
+    )
+    rate_limit_window_seconds: int = Field(
+        default=60,
+        ge=1,
+        le=3600,
+        validation_alias=AliasChoices(
+            "RATE_LIMIT_WINDOW_SECONDS", "ZIFANG_RATE_LIMIT_WINDOW_SECONDS"
+        ),
+    )
+    rate_limit_api_per_window: int = Field(
+        default=120,
+        ge=1,
+        le=100000,
+        validation_alias=AliasChoices(
+            "RATE_LIMIT_API_PER_WINDOW", "ZIFANG_RATE_LIMIT_API_PER_WINDOW"
+        ),
+    )
+    rate_limit_demo_session_per_window: int = Field(
+        default=10,
+        ge=1,
+        le=10000,
+        validation_alias=AliasChoices(
+            "RATE_LIMIT_DEMO_SESSION_PER_WINDOW", "ZIFANG_RATE_LIMIT_DEMO_SESSION_PER_WINDOW"
+        ),
+    )
+    rate_limit_market_per_window: int = Field(
+        default=30,
+        ge=1,
+        le=10000,
+        validation_alias=AliasChoices(
+            "RATE_LIMIT_MARKET_PER_WINDOW", "ZIFANG_RATE_LIMIT_MARKET_PER_WINDOW"
+        ),
+    )
+    rate_limit_market_refresh_per_window: int = Field(
+        default=5,
+        ge=1,
+        le=10000,
+        validation_alias=AliasChoices(
+            "RATE_LIMIT_MARKET_REFRESH_PER_WINDOW",
+            "ZIFANG_RATE_LIMIT_MARKET_REFRESH_PER_WINDOW",
+        ),
+    )
     cors_origins: Annotated[tuple[str, ...], NoDecode] = Field(
-        default=DEFAULT_CORS_ORIGINS,
+        default=(),
         validation_alias=AliasChoices("CORS_ORIGINS", "ZIFANG_CORS_ORIGINS"),
     )
     static_dir: Path | None = Field(
@@ -203,7 +280,7 @@ class Settings(BaseSettings):
         if isinstance(value, str):
             raw = value.strip()
             if not raw:
-                raise ValueError("CORS_ORIGINS must not be empty")
+                return ()
             if raw.startswith("["):
                 try:
                     parsed = json.loads(raw)
@@ -214,18 +291,28 @@ class Settings(BaseSettings):
                 ):
                     raise ValueError("CORS_ORIGINS JSON must be a list of origin strings")
                 items = [item.strip() for item in parsed if item.strip()]
+                if not items and parsed:
+                    raise ValueError("CORS_ORIGINS JSON list cannot contain only blank strings")
             else:
                 items = [part.strip() for part in raw.split(",") if part.strip()]
+                if not items:
+                    raise ValueError("CORS_ORIGINS must contain valid origins or be empty")
         elif isinstance(value, (list, tuple, set)):
             if not all(isinstance(item, str) for item in value):
                 raise ValueError("CORS_ORIGINS elements must be strings")
             items = [item.strip() for item in value if item.strip()]
+            if not items and value:
+                raise ValueError("CORS_ORIGINS sequence cannot contain only blank strings")
         else:
             raise ValueError("CORS_ORIGINS must be a comma-separated string or sequence of origins")
 
-        if not items:
-            raise ValueError("CORS_ORIGINS must contain at least one valid origin")
         return tuple(_validate_origin(origin) for origin in items)
+
+    @model_validator(mode="after")
+    def _apply_env_defaults(self) -> Settings:
+        if "cors_origins" not in self.model_fields_set and self.env == "dev":
+            object.__setattr__(self, "cors_origins", DEFAULT_CORS_ORIGINS)
+        return self
 
     @classmethod
     def from_env(

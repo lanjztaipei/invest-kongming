@@ -16,7 +16,9 @@ from sqlalchemy import Engine
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.config import Settings
-from app.core.errors import DomainError
+from app.core.errors import DomainError, RateLimitExceededError
+from app.core.rate_limit import SlidingWindowRateLimiter
+from app.core.security import ApiRateLimitMiddleware, SecurityHeadersMiddleware
 from app.db.session import create_db_engine, create_session_factory
 from app.dependencies import set_demo_session_cookie
 from app.providers.base import Clock, MarketDataFetcher, SystemClock
@@ -37,6 +39,7 @@ HTTP_STATUS_CODE_MAP: dict[int, str] = {
     404: "NOT_FOUND",
     409: "BASE_LOT_EXISTS",
     422: "VALIDATION_ERROR",
+    429: "RATE_LIMITED",
 }
 
 _SPA_RESERVED_ROOTS: frozenset[str] = frozenset(
@@ -135,6 +138,14 @@ def create_app(
     resolved_settings = settings or Settings.from_env()
     active_clock = clock or SystemClock()
     active_fetcher = fetcher or YFinanceFetcher()
+    rate_limiter: SlidingWindowRateLimiter | None = (
+        SlidingWindowRateLimiter(
+            clock=active_clock,
+            window_seconds=resolved_settings.rate_limit_window_seconds,
+        )
+        if resolved_settings.rate_limit_enabled
+        else None
+    )
 
     @asynccontextmanager
     async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
@@ -167,13 +178,16 @@ def create_app(
             session_factory,
             clock=active_clock,
             ttl_hours=resolved_settings.demo_session_ttl_hours,
+            max_active_sessions=resolved_settings.demo_max_active_sessions,
         )
+        app_instance.state.rate_limiter = rate_limiter
         logger.info(
-            "Quant Zifang API started (env=%s, app_mode=%s, log_level=%s, spa_static=%s)",
+            "Quant Zifang API started (env=%s, app_mode=%s, log_level=%s, spa_static=%s, rate_limit=%s)",
             resolved_settings.env,
             resolved_settings.app_mode,
             resolved_settings.log_level,
             spa_static_enabled,
+            resolved_settings.rate_limit_enabled,
         )
         try:
             yield
@@ -190,19 +204,36 @@ def create_app(
         lifespan=lifespan,
     )
 
+    if rate_limiter is not None:
+        application.add_middleware(
+            ApiRateLimitMiddleware,
+            limiter=rate_limiter,
+            limit=resolved_settings.rate_limit_api_per_window,
+        )
+
+    if resolved_settings.cors_origins:
+        application.add_middleware(
+            CORSMiddleware,
+            allow_origins=list(resolved_settings.cors_origins),
+            allow_credentials=True,
+            allow_methods=["*"],
+            allow_headers=["*"],
+        )
+
     application.add_middleware(
-        CORSMiddleware,
-        allow_origins=list(resolved_settings.cors_origins),
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        SecurityHeadersMiddleware,
+        env=resolved_settings.env,
     )
 
     @application.exception_handler(DomainError)
     async def domain_error_handler(request: Request, exc: DomainError) -> JSONResponse:
+        headers: dict[str, str] | None = None
+        if isinstance(exc, RateLimitExceededError) and exc.retry_after_seconds is not None:
+            headers = {"Retry-After": str(exc.retry_after_seconds)}
         error_response = JSONResponse(
             status_code=exc.status_code,
             content={"code": exc.code, "message": exc.message},
+            headers=headers,
         )
         cookie_sid = getattr(request.state, "demo_session_cookie_value", None)
         if isinstance(cookie_sid, str) and resolved_settings.app_mode == "demo":
