@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.brokers.base import BrokerAdapter
 from app.brokers.mock_broker import MockBrokerAdapter
 from app.config import Settings
+from app.core.rate_limit import SlidingWindowRateLimiter, get_client_ip
 from app.providers.base import Clock, MarketDataService
 from app.storage.demo_session import DemoSessionManager
 from app.storage.holdings_store import (
@@ -29,6 +30,24 @@ def get_market_provider(request: Request) -> MarketDataService:
 
 def get_demo_session_manager(request: Request) -> DemoSessionManager:
     return cast(DemoSessionManager, request.app.state.demo_session_manager)
+
+
+def get_rate_limiter(request: Request) -> SlidingWindowRateLimiter | None:
+    return cast(SlidingWindowRateLimiter | None, getattr(request.app.state, "rate_limiter", None))
+
+
+def enforce_demo_session_creation_rate_limit(request: Request) -> None:
+    """Enforce per-IP rate limit before creating a brand-new demo session in DB."""
+    limiter = get_rate_limiter(request)
+    if limiter is None:
+        return
+    settings = get_settings(request)
+    limiter.enforce(
+        "demo_session",
+        get_client_ip(request),
+        limit=settings.rate_limit_demo_session_per_window,
+        message="建立 Demo Session 過於頻繁，請稍後再試",
+    )
 
 
 def set_demo_session_cookie(response: Response, settings: Settings, session_id: str) -> None:
@@ -62,7 +81,10 @@ def get_session_id(request: Request, response: Response) -> str:
 
     manager = get_demo_session_manager(request)
     cookie_value = request.cookies.get(settings.demo_cookie_name)
-    resolved = manager.ensure_session(cookie_value)
+    resolved = manager.ensure_session(
+        cookie_value,
+        before_create=lambda: enforce_demo_session_creation_rate_limit(request),
+    )
     request.state.session_id = resolved.session_id
     request.state.demo_session_cookie_value = resolved.session_id
     set_demo_session_cookie(response, settings, resolved.session_id)
@@ -74,7 +96,14 @@ def get_holdings_repo(
     session_id: str = Depends(get_session_id),
 ) -> HoldingsRepository:
     session_factory = cast(sessionmaker[Session], request.app.state.db_session_factory)
-    return SqlAlchemyHoldingsStore(session_factory, session_id=session_id)
+    settings = get_settings(request)
+    is_demo = settings.app_mode == "demo"
+    return SqlAlchemyHoldingsStore(
+        session_factory,
+        session_id=session_id,
+        max_symbols=settings.demo_max_symbols_per_session if is_demo else None,
+        max_lots_per_symbol=settings.demo_max_lots_per_symbol if is_demo else None,
+    )
 
 
 def get_broker_adapter(
@@ -83,4 +112,11 @@ def get_broker_adapter(
 ) -> BrokerAdapter:
     session_factory = cast(sessionmaker[Session], request.app.state.db_session_factory)
     clock = cast(Clock, request.app.state.clock)
-    return MockBrokerAdapter(session_factory, session_id=session_id, clock=clock)
+    settings = get_settings(request)
+    is_demo = settings.app_mode == "demo"
+    return MockBrokerAdapter(
+        session_factory,
+        session_id=session_id,
+        clock=clock,
+        max_orders=settings.demo_max_orders_per_session if is_demo else None,
+    )

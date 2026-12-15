@@ -6,13 +6,13 @@ import re
 import secrets
 import threading
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Final, Protocol
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.models import (
@@ -248,8 +248,18 @@ class ResolvedDemoSession:
 class DemoSessionManager(Protocol):
     """Manages isolated demo visitor sessions, seeding, reset, and TTL expiration."""
 
-    def ensure_session(self, cookie_session_id: str | None) -> ResolvedDemoSession: ...
-    def reset_session(self, cookie_session_id: str | None) -> ResolvedDemoSession: ...
+    def ensure_session(
+        self,
+        cookie_session_id: str | None,
+        *,
+        before_create: Callable[[], None] | None = None,
+    ) -> ResolvedDemoSession: ...
+    def reset_session(
+        self,
+        cookie_session_id: str | None,
+        *,
+        before_create: Callable[[], None] | None = None,
+    ) -> ResolvedDemoSession: ...
     def cleanup_expired_sessions(self) -> int: ...
 
 
@@ -270,11 +280,15 @@ class SqlAlchemyDemoSessionManager:
         clock: Clock,
         ttl_hours: int,
         cleanup_interval_seconds: int = DEFAULT_CLEANUP_INTERVAL_SECONDS,
+        max_active_sessions: int | None = None,
     ) -> None:
+        if max_active_sessions is not None and max_active_sessions < 1:
+            raise ValueError("max_active_sessions must be >= 1")
         self._session_factory = session_factory
         self._clock = clock
         self._ttl = timedelta(hours=ttl_hours)
         self._cleanup_interval = timedelta(seconds=cleanup_interval_seconds)
+        self._max_active_sessions = max_active_sessions
         self._cleanup_lock = threading.Lock()
         self._last_cleanup_at: datetime | None = None
 
@@ -355,7 +369,42 @@ class SqlAlchemyDemoSessionManager:
             self._last_cleanup_at = now
         return self._delete_expired_in_tx(db, now)
 
-    def _create_fresh_session(self, db: Session, now: datetime, expires_at: datetime) -> str:
+    def _evict_excess_sessions_if_needed(self, db: Session, now: datetime) -> int:
+        if self._max_active_sessions is None:
+            return 0
+        total = db.scalar(select(func.count(DemoSessionModel.session_id))) or 0
+        if total < self._max_active_sessions:
+            return 0
+
+        evicted = self._delete_expired_in_tx(db, now)
+        remaining = db.scalar(select(func.count(DemoSessionModel.session_id))) or 0
+        if remaining >= self._max_active_sessions:
+            to_evict = remaining - self._max_active_sessions + 1
+            victim_ids = list(
+                db.scalars(
+                    select(DemoSessionModel.session_id)
+                    .order_by(
+                        DemoSessionModel.last_accessed_at.asc(),
+                        DemoSessionModel.created_at.asc(),
+                        DemoSessionModel.session_id.asc(),
+                    )
+                    .limit(to_evict)
+                ).all()
+            )
+            evicted += self._purge_sessions(db, victim_ids)
+        return evicted
+
+    def _create_fresh_session(
+        self,
+        db: Session,
+        now: datetime,
+        expires_at: datetime,
+        *,
+        before_create: Callable[[], None] | None = None,
+    ) -> str:
+        if before_create is not None:
+            before_create()
+        self._evict_excess_sessions_if_needed(db, now)
         new_session_id = secrets.token_urlsafe(24)
         db.add(
             DemoSessionModel(
@@ -377,7 +426,12 @@ class SqlAlchemyDemoSessionManager:
             self._last_cleanup_at = now
         return deleted
 
-    def ensure_session(self, cookie_session_id: str | None) -> ResolvedDemoSession:
+    def ensure_session(
+        self,
+        cookie_session_id: str | None,
+        *,
+        before_create: Callable[[], None] | None = None,
+    ) -> ResolvedDemoSession:
         now = self._clock.now()
         expires_at = now + self._ttl
         with self._session_factory() as db:
@@ -397,7 +451,12 @@ class SqlAlchemyDemoSessionManager:
                 if existing is not None:
                     self._purge_sessions(db, [existing.session_id])
 
-            new_session_id = self._create_fresh_session(db, now, expires_at)
+            new_session_id = self._create_fresh_session(
+                db,
+                now,
+                expires_at,
+                before_create=before_create,
+            )
             db.commit()
             return ResolvedDemoSession(
                 session_id=new_session_id,
@@ -405,7 +464,12 @@ class SqlAlchemyDemoSessionManager:
                 expires_at=expires_at,
             )
 
-    def reset_session(self, cookie_session_id: str | None) -> ResolvedDemoSession:
+    def reset_session(
+        self,
+        cookie_session_id: str | None,
+        *,
+        before_create: Callable[[], None] | None = None,
+    ) -> ResolvedDemoSession:
         now = self._clock.now()
         expires_at = now + self._ttl
         with self._session_factory() as db:
@@ -427,7 +491,12 @@ class SqlAlchemyDemoSessionManager:
                 if existing is not None:
                     self._purge_sessions(db, [existing.session_id])
 
-            new_session_id = self._create_fresh_session(db, now, expires_at)
+            new_session_id = self._create_fresh_session(
+                db,
+                now,
+                expires_at,
+                before_create=before_create,
+            )
             db.commit()
             return ResolvedDemoSession(
                 session_id=new_session_id,

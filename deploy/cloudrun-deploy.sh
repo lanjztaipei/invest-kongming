@@ -13,7 +13,8 @@ set -euo pipefail
 #   SERVICE_NAME           Cloud Run service name (default: quant-zifang)
 #   DATABASE_URL_SECRET    Secret Manager secret name holding DATABASE_URL (default: quant-zifang-database-url)
 #   SERVICE_ACCOUNT        Dedicated Cloud Run runtime service account email (recommended)
-#   CORS_ORIGINS           Comma-separated allowed origins without trailing slash (e.g. https://your-service.a.run.app)
+#   CORS_ORIGINS           Optional comma-separated allowed origins without trailing slash (default: empty / same-origin only in prod)
+#   FORWARDED_ALLOW_IPS    Trusted reverse proxy IPs for X-Forwarded-* headers (default: * behind Cloud Run GFE)
 #   IMAGE_TAG              Docker image tag (default: git short SHA or UTC timestamp)
 #   MIN_INSTANCES          Cloud Run min instances (default: 1 for zero cold start)
 #   MAX_INSTANCES          Cloud Run max instances (default: 3)
@@ -56,6 +57,7 @@ SERVICE_NAME="${SERVICE_NAME:-quant-zifang}"
 DATABASE_URL_SECRET="${DATABASE_URL_SECRET:-quant-zifang-database-url}"
 SERVICE_ACCOUNT="${SERVICE_ACCOUNT:-}"
 CORS_ORIGINS="${CORS_ORIGINS:-}"
+FORWARDED_ALLOW_IPS="${FORWARDED_ALLOW_IPS:-*}"
 MIN_INSTANCES="${MIN_INSTANCES:-1}"
 MAX_INSTANCES="${MAX_INSTANCES:-3}"
 MEMORY="${MEMORY:-1Gi}"
@@ -87,8 +89,8 @@ gcloud builds submit \
     --tag "${IMAGE_URI}" \
     "${REPO_ROOT}"
 
-# Use '@' as gcloud env-var delimiter so comma-separated CORS_ORIGINS values are preserved intact.
-ENV_VARS="ENV=prod@APP_MODE=demo@LOG_LEVEL=INFO@RUN_MIGRATIONS=true@DB_POOL_SIZE=${DB_POOL_SIZE}@DB_MAX_OVERFLOW=${DB_MAX_OVERFLOW}@DEMO_SESSION_TTL_HOURS=${DEMO_SESSION_TTL_HOURS}"
+# Use '@' as gcloud env-var delimiter so comma-separated CORS_ORIGINS / FORWARDED_ALLOW_IPS values are preserved intact.
+ENV_VARS="ENV=prod@APP_MODE=demo@LOG_LEVEL=INFO@RUN_MIGRATIONS=true@FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS}@DB_POOL_SIZE=${DB_POOL_SIZE}@DB_MAX_OVERFLOW=${DB_MAX_OVERFLOW}@DEMO_SESSION_TTL_HOURS=${DEMO_SESSION_TTL_HOURS}"
 if [[ -n "${CORS_ORIGINS}" ]]; then
     ENV_VARS="${ENV_VARS}@CORS_ORIGINS=${CORS_ORIGINS}"
 fi
@@ -125,8 +127,8 @@ SERVICE_URL="$(gcloud run services describe "${SERVICE_NAME}" \
 echo "[deploy] Deployed successfully: ${SERVICE_URL}"
 
 if [[ -z "${CORS_ORIGINS}" ]]; then
-    echo "[note] CORS_ORIGINS was not set. After first deploy, lock CORS_ORIGINS to the service URL:"
-    echo "       CORS_ORIGINS=${SERVICE_URL} PROJECT_ID=${PROJECT_ID} CLOUD_SQL_INSTANCE=${CLOUD_SQL_INSTANCE} ./deploy/cloudrun-deploy.sh"
+    echo "[note] CORS_ORIGINS is unset: ENV=prod defaults to same-origin only (cross-origin CORS disabled)."
+    echo "       Only set CORS_ORIGINS if an external frontend domain needs cross-origin access."
 fi
 
 if command -v curl >/dev/null 2>&1; then

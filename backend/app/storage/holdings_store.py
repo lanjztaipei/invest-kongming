@@ -7,12 +7,12 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Final, Literal, Protocol, cast
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload, sessionmaker
 
 from app.core.decimal_utils import ZERO, fmt_price, fmt_ratio, round_price, round_ratio
-from app.core.errors import BaseLotExistsError, NotFoundError, ValidationError
+from app.core.errors import BaseLotExistsError, NotFoundError, QuotaExceededError, ValidationError
 from app.core.strategy import (
     compute_initial_base_shares,
     compute_settlement,
@@ -197,9 +197,13 @@ class SqlAlchemyHoldingsStore:
         session_factory: sessionmaker[Session],
         *,
         session_id: str = DEFAULT_SESSION_ID,
+        max_symbols: int | None = None,
+        max_lots_per_symbol: int | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._session_id = session_id
+        self._max_symbols = max_symbols
+        self._max_lots_per_symbol = max_lots_per_symbol
 
     @property
     def session_id(self) -> str:
@@ -351,6 +355,20 @@ class SqlAlchemyHoldingsStore:
             )
 
             if existing is None:
+                if self._max_symbols is not None:
+                    symbol_count = (
+                        db.scalar(
+                            select(func.count(HoldingModel.id)).where(
+                                HoldingModel.session_id == self._session_id
+                            )
+                        )
+                        or 0
+                    )
+                    if symbol_count >= self._max_symbols:
+                        raise QuotaExceededError(
+                            f"Demo 模式每個 Session 最多僅支援 {self._max_symbols} 檔持股，"
+                            "請先刪除既有標的或重置範例資料"
+                        )
                 model = HoldingModel(
                     id=str(uuid.uuid4()),
                     session_id=self._session_id,
@@ -435,6 +453,13 @@ class SqlAlchemyHoldingsStore:
         try:
             with self._session_factory() as db, db.begin():
                 model = self._require_holding(db, normalized_symbol, for_update=True)
+                if (
+                    self._max_lots_per_symbol is not None
+                    and len(model.lots) >= self._max_lots_per_symbol
+                ):
+                    raise QuotaExceededError(
+                        f"Demo 模式單一標的最多僅支援 {self._max_lots_per_symbol} 筆持股紀錄"
+                    )
                 if lot_type == "base" and any(lot.type == "base" for lot in model.lots):
                     raise BaseLotExistsError(
                         f"代號 {normalized_symbol} 已存在底倉（base lot），不可重複新增"

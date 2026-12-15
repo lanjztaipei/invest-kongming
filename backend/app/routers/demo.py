@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from app.config import Settings
 from app.core.errors import ForbiddenError
 from app.dependencies import (
+    enforce_demo_session_creation_rate_limit,
     get_demo_session_manager,
     get_settings,
     set_demo_session_cookie,
@@ -39,7 +40,10 @@ def reset_demo_session(
         raise ForbiddenError("此端點僅於 demo 模式下啟用", code="DEMO_MODE_ONLY")
 
     cookie_value = request.cookies.get(settings.demo_cookie_name)
-    resolved = manager.reset_session(cookie_value)
+    resolved = manager.reset_session(
+        cookie_value,
+        before_create=lambda: enforce_demo_session_creation_rate_limit(request),
+    )
     request.state.session_id = resolved.session_id
     request.state.demo_session_cookie_value = resolved.session_id
     set_demo_session_cookie(response, settings, resolved.session_id)
