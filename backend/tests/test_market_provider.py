@@ -183,3 +183,214 @@ def test_yfinance_fetcher_uses_history_auto_adjust_and_never_info(
     assert len(bars) == 2
     assert bars[0].date == date(2026, 11, 19)
     assert bars[1].close == Decimal("104.1")
+
+
+def test_yfinance_fetcher_repairs_nan_trailing_bar_from_history_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class DelayedCloseTicker:
+        def __init__(self, symbol: str) -> None:
+            self.symbol = symbol
+            self.history_metadata = {
+                "regularMarketTime": pd.Timestamp("2026-12-15 16:00:00", tz="America/New_York"),
+                "exchangeTimezoneName": "America/New_York",
+                "regularMarketDayHigh": 123.565,
+                "regularMarketDayLow": 119.11,
+                "regularMarketPrice": 119.22,
+            }
+
+        @property
+        def info(self):  # pragma: no cover - must never be called
+            raise AssertionError("YFinanceFetcher must never access .info")
+
+        def history(self, *, period: str, auto_adjust: bool):
+            idx = pd.to_datetime(["2026-12-14", "2026-12-15"])
+            return pd.DataFrame(
+                {
+                    "High": [129.67, float("nan")],
+                    "Low": [123.54, float("nan")],
+                    "Close": [123.62, float("nan")],
+                },
+                index=idx,
+            )
+
+    monkeypatch.setattr("app.providers.yfinance_provider.yf.Ticker", DelayedCloseTicker)
+    bars = YFinanceFetcher().fetch_daily_bars("NVDA")
+    assert len(bars) == 2
+    assert bars[0].date == date(2026, 12, 14)
+    assert bars[1].date == date(2026, 12, 15)
+    assert bars[1].high == Decimal("123.565")
+    assert bars[1].low == Decimal("119.11")
+    assert bars[1].close == Decimal("119.22")
+
+
+def test_yfinance_fetcher_repairs_partial_nan_row_with_epoch_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 2026-12-15 16:00:00 EST == 2026-12-15 21:00:00 UTC
+    epoch_ts = int(datetime(2026, 12, 15, 16, 0, tzinfo=ET).timestamp())
+
+    class PartialNanTicker:
+        def __init__(self, symbol: str) -> None:
+            self.history_metadata = {
+                "regularMarketTime": epoch_ts,
+                "exchangeTimezoneName": "America/New_York",
+                "regularMarketPrice": 119.22,
+                "regularMarketDayHigh": 124.0,
+                "regularMarketDayLow": 118.0,
+            }
+
+        def history(self, *, period: str, auto_adjust: bool):
+            idx = pd.to_datetime(["2026-12-14", "2026-12-15"])
+            return pd.DataFrame(
+                {
+                    "High": [129.67, 123.56],
+                    "Low": [123.54, 119.11],
+                    "Close": [123.62, float("nan")],
+                },
+                index=idx,
+            )
+
+    monkeypatch.setattr("app.providers.yfinance_provider.yf.Ticker", PartialNanTicker)
+    bars = YFinanceFetcher().fetch_daily_bars("NVDA")
+    assert len(bars) == 2
+    assert bars[1].date == date(2026, 12, 15)
+    assert bars[1].high == Decimal("123.56")
+    assert bars[1].low == Decimal("119.11")
+    assert bars[1].close == Decimal("119.22")
+
+
+def test_yfinance_fetcher_does_not_overwrite_valid_bar_or_use_invalid_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class AlreadyValidTicker:
+        def __init__(self, symbol: str) -> None:
+            self.history_metadata = {
+                "regularMarketTime": pd.Timestamp("2026-12-15 16:00:00", tz="America/New_York"),
+                "regularMarketDayHigh": 999.0,
+                "regularMarketDayLow": 1.0,
+                "regularMarketPrice": 500.0,
+            }
+
+        def history(self, *, period: str, auto_adjust: bool):
+            idx = pd.to_datetime(["2026-12-14", "2026-12-15"])
+            return pd.DataFrame(
+                {
+                    "High": [129.67, 123.56],
+                    "Low": [123.54, 119.11],
+                    "Close": [123.62, 119.22],
+                },
+                index=idx,
+            )
+
+    monkeypatch.setattr("app.providers.yfinance_provider.yf.Ticker", AlreadyValidTicker)
+    bars = YFinanceFetcher().fetch_daily_bars("NVDA")
+    assert len(bars) == 2
+    assert bars[1].close == Decimal("119.22")
+
+    class BrokenMetaTicker:
+        def __init__(self, symbol: str) -> None:
+            pass
+
+        @property
+        def history_metadata(self):
+            raise RuntimeError("metadata error")
+
+        def history(self, *, period: str, auto_adjust: bool):
+            idx = pd.to_datetime(["2026-12-14", "2026-12-15"])
+            return pd.DataFrame(
+                {
+                    "High": [129.67, float("nan")],
+                    "Low": [123.54, float("nan")],
+                    "Close": [123.62, float("nan")],
+                },
+                index=idx,
+            )
+
+    monkeypatch.setattr("app.providers.yfinance_provider.yf.Ticker", BrokenMetaTicker)
+    bars_broken = YFinanceFetcher().fetch_daily_bars("NVDA")
+    assert [b.date for b in bars_broken] == [date(2026, 12, 14)]
+
+    class InvertedMetaTicker:
+        def __init__(self, symbol: str) -> None:
+            self.history_metadata = {
+                "regularMarketTime": pd.Timestamp("2026-12-15 16:00:00", tz="America/New_York"),
+                "regularMarketDayHigh": 110.0,
+                "regularMarketDayLow": 120.0,
+                "regularMarketPrice": 115.0,
+            }
+
+        def history(self, *, period: str, auto_adjust: bool):
+            idx = pd.to_datetime(["2026-12-14", "2026-12-15"])
+            return pd.DataFrame(
+                {
+                    "High": [129.67, float("nan")],
+                    "Low": [123.54, float("nan")],
+                    "Close": [123.62, float("nan")],
+                },
+                index=idx,
+            )
+
+    monkeypatch.setattr("app.providers.yfinance_provider.yf.Ticker", InvertedMetaTicker)
+    bars_inverted = YFinanceFetcher().fetch_daily_bars("NVDA")
+    assert [b.date for b in bars_inverted] == [date(2026, 12, 14)]
+
+
+def test_market_provider_caches_repaired_yfinance_bar(
+    db_session_factory, make_client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Build a 2y-like DataFrame from ATR_B_RAW_BARS where 2026-11-23 is NaN in history_df
+    # and repaired from history_metadata when now is 2026-11-23 20:00 ET (closed session = 2026-11-23).
+    last_bar = ATR_B_RAW_BARS[-1]
+    assert last_bar.date == date(2026, 11, 23)
+
+    call_count = 0
+
+    class RepairedTicker:
+        def __init__(self, symbol: str) -> None:
+            self.history_metadata = {
+                "regularMarketTime": pd.Timestamp("2026-11-23 16:00:00", tz="America/New_York"),
+                "exchangeTimezoneName": "America/New_York",
+                "regularMarketDayHigh": float(last_bar.high),
+                "regularMarketDayLow": float(last_bar.low),
+                "regularMarketPrice": float(last_bar.close),
+            }
+
+        def history(self, *, period: str, auto_adjust: bool):
+            nonlocal call_count
+            call_count += 1
+            dates = [b.date.isoformat() for b in ATR_B_RAW_BARS]
+            highs = [float(b.high) for b in ATR_B_RAW_BARS[:-1]] + [float("nan")]
+            lows = [float(b.low) for b in ATR_B_RAW_BARS[:-1]] + [float("nan")]
+            closes = [float(b.close) for b in ATR_B_RAW_BARS[:-1]] + [float("nan")]
+            return pd.DataFrame(
+                {"High": highs, "Low": lows, "Close": closes},
+                index=pd.to_datetime(dates),
+            )
+
+    monkeypatch.setattr("app.providers.yfinance_provider.yf.Ticker", RepairedTicker)
+    clock = FixedClock(datetime(2026, 11, 23, 20, 0, tzinfo=ET))
+    client = make_client(clock=clock, fetcher=YFinanceFetcher())
+
+    resp1 = client.get("/api/v1/market/AAPL")
+    assert resp1.status_code == 200
+    body1 = resp1.json()
+    assert body1["trading_date"] == "2026-11-23"
+    assert body1["close"] == "120.82"
+    assert body1["cache_hit"] is False
+    assert body1["warnings"] == []
+    assert call_count == 1
+
+    # Second request hits shared PostgreSQL atr_cache without calling yfinance again
+    resp2 = client.get("/api/v1/market/AAPL")
+    assert resp2.status_code == 200
+    body2 = resp2.json()
+    assert body2["trading_date"] == "2026-11-23"
+    assert body2["close"] == "120.82"
+    assert body2["cache_hit"] is True
+    assert call_count == 1
+
+    with db_session_factory() as db:
+        cached = db.get(AtrCacheModel, "AAPL_2026-11-23")
+        assert cached is not None
+        assert cached.close == Decimal("120.82")

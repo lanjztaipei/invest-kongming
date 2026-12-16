@@ -7,16 +7,20 @@ import os
 import shutil
 import tempfile
 import threading
-from datetime import date
+from collections.abc import Mapping
+from datetime import date, datetime
+from decimal import Decimal
 from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import certifi
 import pandas as pd
 import yfinance as yf
 
 from app.core.atr import OHLCBar, compute_wilder_atr, filter_closed_bars
-from app.core.calendar import get_latest_closed_session
-from app.core.decimal_utils import round_price, to_decimal
+from app.core.calendar import ET_TZ, get_latest_closed_session
+from app.core.decimal_utils import ZERO, round_price, to_decimal
 from app.core.errors import MarketDataUnavailableError, NotFoundError, ValidationError
 from app.core.strategy import WarningItem, validate_symbol
 from app.providers.base import Clock, MarketDataFetcher, MarketDataResult
@@ -63,6 +67,81 @@ def ensure_ascii_ca_bundle() -> Path | None:
         return ca_dst
 
 
+def _extract_bar_date(bar_index: Any) -> date:
+    if hasattr(bar_index, "date"):
+        bar_date: date = bar_index.date()
+        return bar_date
+    return date.fromisoformat(str(bar_index)[:10])
+
+
+def _resolve_meta_timezone(metadata: Mapping[str, Any]) -> ZoneInfo:
+    tz_name = metadata.get("exchangeTimezoneName")
+    if isinstance(tz_name, str) and tz_name.strip():
+        try:
+            return ZoneInfo(tz_name.strip())
+        except ZoneInfoNotFoundError:
+            pass
+    return ET_TZ
+
+
+def _parse_meta_market_date(metadata: Mapping[str, Any]) -> date | None:
+    raw_time = metadata.get("regularMarketTime")
+    if raw_time is None or isinstance(raw_time, bool):
+        return None
+    tz = _resolve_meta_timezone(metadata)
+    if isinstance(raw_time, datetime):
+        if raw_time.tzinfo is not None:
+            return raw_time.astimezone(tz).date()
+        return raw_time.date()
+    if isinstance(raw_time, (int, float)) and not pd.isna(raw_time):
+        try:
+            return datetime.fromtimestamp(float(raw_time), tz=tz).date()
+        except (OverflowError, OSError, ValueError):
+            return None
+    return None
+
+
+def _parse_positive_decimal(value: Any, field_name: str) -> Decimal | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        if pd.isna(value):
+            return None
+        parsed = to_decimal(float(value), field_name)
+    except (TypeError, ValueError, ValidationError):
+        return None
+    return parsed if parsed > ZERO else None
+
+
+def _build_trailing_bar_from_metadata(
+    metadata: Mapping[str, Any],
+    incomplete_rows: Mapping[date, tuple[Decimal | None, Decimal | None]],
+) -> OHLCBar | None:
+    meta_date = _parse_meta_market_date(metadata)
+    if meta_date is None:
+        return None
+
+    close = _parse_positive_decimal(metadata.get("regularMarketPrice"), "regularMarketPrice")
+    if close is None:
+        return None
+
+    row_high, row_low = incomplete_rows.get(meta_date, (None, None))
+    high = (
+        row_high
+        if row_high is not None
+        else _parse_positive_decimal(metadata.get("regularMarketDayHigh"), "regularMarketDayHigh")
+    )
+    low = (
+        row_low
+        if row_low is not None
+        else _parse_positive_decimal(metadata.get("regularMarketDayLow"), "regularMarketDayLow")
+    )
+    if high is None or low is None or low > high:
+        return None
+
+    return OHLCBar(date=meta_date, high=high, low=low, close=close)
+
+
 class YFinanceFetcher:
     """Fetches 2 years of auto-adjusted daily OHLC bars via yfinance (no `.info`)."""
 
@@ -73,18 +152,19 @@ class YFinanceFetcher:
             return []
 
         bars: list[OHLCBar] = []
+        incomplete_rows: dict[date, tuple[Decimal | None, Decimal | None]] = {}
         for bar_index, row in history_df.iterrows():
+            bar_date = _extract_bar_date(bar_index)
             high = row.get("High")
             low = row.get("Low")
             close = row.get("Close")
             if pd.isna(high) or pd.isna(low) or pd.isna(close):
+                incomplete_rows[bar_date] = (
+                    _parse_positive_decimal(high, "High"),
+                    _parse_positive_decimal(low, "Low"),
+                )
                 continue
 
-            bar_date = (
-                bar_index.date()
-                if hasattr(bar_index, "date")
-                else date.fromisoformat(str(bar_index)[:10])
-            )
             bars.append(
                 OHLCBar(
                     date=bar_date,
@@ -93,6 +173,25 @@ class YFinanceFetcher:
                     close=to_decimal(float(close), "Close"),
                 )
             )
+
+        try:
+            metadata = getattr(ticker, "history_metadata", None)
+        except Exception:
+            metadata = None
+
+        if isinstance(metadata, Mapping):
+            repaired_bar = _build_trailing_bar_from_metadata(metadata, incomplete_rows)
+            latest_valid_date = max((bar.date for bar in bars), default=None)
+            if repaired_bar is not None and (
+                latest_valid_date is None or repaired_bar.date > latest_valid_date
+            ):
+                logger.info(
+                    "Repaired trailing daily bar for %s on %s from yfinance history_metadata",
+                    symbol,
+                    repaired_bar.date.isoformat(),
+                )
+                bars.append(repaired_bar)
+
         return bars
 
 
