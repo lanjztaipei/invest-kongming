@@ -9,7 +9,7 @@
 - **單容器同源部署**：`Dockerfile` 以 Multi-stage Build 將 React/Vite 靜態檔打包至 `/app/static`，由同一個 FastAPI（Uvicorn）服務託管前端與 `/api/v1/*`，免除跨網域 Cookie 問題，並於啟動時自動執行 `alembic upgrade head`。
 - **安全連線**：Cloud Run 透過內建 Cloud SQL Auth Proxy（Unix Domain Socket `/cloudsql/PROJECT:REGION:INSTANCE`）加密連接 PostgreSQL，資料庫不需開啟公網 IP。
 - **密鑰管理**：`DATABASE_URL` 存放於 Secret Manager，透過最小權限 Service Account 在執行期注入。
-- **零冷啟動展示**：`--min-instances=1`、`--memory=1Gi`、`--max-instances=3`，確保作品集隨時可即時互動；同時預設 `DB_POOL_SIZE=3`、`DB_MAX_OVERFLOW=4`（最多 `3 × 7 = 21` 條連線），避免超過 `db-f1-micro` 的連線數上限。
+- **零冷啟動展示**：`--min-instances=1`、`--memory=1Gi`、`--max-instances=2`，確保作品集隨時可即時互動；同時預設 `DB_POOL_SIZE=3`、`DB_MAX_OVERFLOW=4`（最多 `2 × 7 = 14` 條連線），避免超過 `db-f1-micro` 的連線數上限。
 
 ---
 
@@ -179,7 +179,7 @@ SERVICE_ACCOUNT="${SA_EMAIL}" \
 
 腳本會依序完成：
 1. 透過 Cloud Build 在雲端建置 `Dockerfile` 並推送至 Artifact Registry（以 Git short SHA 標記版本）。
-2. 部署至 Cloud Run（`ENV=prod`、`APP_MODE=demo`、`RUN_MIGRATIONS=true`、`FORWARDED_ALLOW_IPS=*`、`--min-instances=1`、`--max-instances=3`、`--memory=1Gi`、`--add-cloudsql-instances`、`--set-secrets="DATABASE_URL=..."`、`--allow-unauthenticated`）。
+2. 部署至 Cloud Run（`ENV=prod`、`APP_MODE=demo`、`RUN_MIGRATIONS=true`、`FORWARDED_ALLOW_IPS=*`、`--min-instances=1`、`--max-instances=2`、`--memory=1Gi`、`--add-cloudsql-instances`、`--set-secrets="DATABASE_URL=..."`、`--allow-unauthenticated`）。
 3. 印出公開 HTTPS 網址並驗證 `/health`。
 
 ### 3.2 CORS 設定說明（單容器同源預設已收緊）

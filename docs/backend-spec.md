@@ -48,7 +48,8 @@
    - `filter_closed_bars(bars, latest_session)` 僅保留日期 ≤ 最新已收盤交易日的 K 棒（剔除盤中未收盤 K 棒）。
    - 查無資料回 `404 NOT_FOUND`；上游抓取發生連線／限流異常且無降級可用時回 `503 MARKET_DATA_UNAVAILABLE`；過濾後 K 棒少於 `51` 根回 `422 VALIDATION_ERROR`。
    - 若最後一根 K 棒日期落後於預期的最新已收盤交易日（資料延遲或停牌），仍照常回傳實際資料日期並附上 `STALE_MARKET_DATA` 警示，且**不寫入快取**。
-   - **雲端 Demo 降級保底（`APP_MODE=demo`）**：為 5 檔範例標的（`AAPL`、`GOOGL`、`MSFT`、`NVDA`、`GLDM`）內建真實歷史已收盤 OHLC 快照（`backend/app/providers/demo_ohlc_snapshots.json`）；若 `yfinance` 遭限流、拋錯或回傳空資料，自動降級使用快照計算真實 Wilder ATR 並於 `warnings` 附上 `DEMO_SNAPSHOT_FALLBACK`（且不寫入正式 `atr_cache`）。
+   - **雲端 Demo 降級保底（`APP_MODE=demo`）與全站上游冷卻（`MARKET_UPSTREAM_COOLDOWN_SECONDS`，預設 `180` 秒）**：為 5 檔範例標的（`AAPL`、`GOOGL`、`MSFT`、`NVDA`、`GLDM`）內建真實歷史已收盤 OHLC 快照（`backend/app/providers/demo_ohlc_snapshots.json`）；若 `yfinance` 發生異常／429 限流，會立即啟動全站冷卻（冷卻期內不重打上游、直接回傳快照降級或 `503 MARKET_DATA_UNAVAILABLE`，且不影響已命中 `atr_cache` 的標的與不扣除單 IP 行情配額），降級結果附上 `DEMO_SNAPSHOT_FALLBACK` 且不寫入正式 `atr_cache`。
+   - **快取未命中專屬限流**：單 IP 行情限流（`RATE_LIMIT_MARKET_PER_WINDOW` 預設 `10` 次／分鐘、`RATE_LIMIT_MARKET_PER_DAY` 預設 `20` 次／日）僅於 `atr_cache` 未命中且即將實際請求上游時原子扣次；快取命中、`cache_only=true` 與全站冷卻短路均不扣次。
 4. **Wilder ATR 計算（`compute_wilder_atr(bars, period)`）**：
    - 接收至少 `period + 1` 根已收盤 K 棒，分別計算 `period = 14` 與 `period = 50` 的 Wilder ATR 與 ATR%。
    - `true_range = max(high − low, |high − previous_close|, |low − previous_close|)`（自第 2 根起共 `len(bars) − 1` 筆）。

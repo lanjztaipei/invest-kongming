@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from fastapi import APIRouter, Depends, Query, Request
 
 from app.config import Settings
 from app.core.decimal_utils import fmt_price, fmt_ratio
-from app.core.rate_limit import SlidingWindowRateLimiter, get_client_ip
+from app.core.rate_limit import (
+    DAILY_WINDOW_SECONDS,
+    RateLimitRule,
+    SlidingWindowRateLimiter,
+    get_client_ip,
+)
 from app.dependencies import get_market_provider, get_rate_limiter, get_settings
 from app.providers.base import MarketDataResult, MarketDataService
 from app.schemas.common import WarningSchema
@@ -40,14 +47,27 @@ def get_market(
         cached = provider.get_cached_market_data(symbol)
         return _to_market_response(cached) if cached is not None else None
 
+    before_live_fetch: Callable[[], None] | None = None
     if rate_limiter is not None:
         client_ip = get_client_ip(request)
-        rate_limiter.enforce(
-            "market",
-            client_ip,
-            limit=settings.rate_limit_market_per_window,
-            message="行情查詢過於頻繁，請稍後再試",
+        rules = (
+            RateLimitRule(
+                bucket="market",
+                limit=settings.rate_limit_market_per_window,
+                message="行情查詢過於頻繁，請稍後再試",
+            ),
+            RateLimitRule(
+                bucket="market_daily",
+                limit=settings.rate_limit_market_per_day,
+                window_seconds=DAILY_WINDOW_SECONDS,
+                message="今日行情抓取次數已達上限，請明日再試",
+            ),
         )
 
-    result = provider.get_market_data(symbol)
+        def _enforce_market_rate_limits() -> None:
+            rate_limiter.enforce_all(client_ip, rules)
+
+        before_live_fetch = _enforce_market_rate_limits
+
+    result = provider.get_market_data(symbol, before_live_fetch=before_live_fetch)
     return _to_market_response(result)

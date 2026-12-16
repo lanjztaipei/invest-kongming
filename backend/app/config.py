@@ -203,11 +203,27 @@ class Settings(BaseSettings):
         ),
     )
     rate_limit_market_per_window: int = Field(
-        default=30,
+        default=10,
         ge=1,
         le=10000,
         validation_alias=AliasChoices(
             "RATE_LIMIT_MARKET_PER_WINDOW", "ZIFANG_RATE_LIMIT_MARKET_PER_WINDOW"
+        ),
+    )
+    rate_limit_market_per_day: int = Field(
+        default=20,
+        ge=1,
+        le=100000,
+        validation_alias=AliasChoices(
+            "RATE_LIMIT_MARKET_PER_DAY", "ZIFANG_RATE_LIMIT_MARKET_PER_DAY"
+        ),
+    )
+    market_upstream_cooldown_seconds: int = Field(
+        default=180,
+        ge=0,
+        le=86400,
+        validation_alias=AliasChoices(
+            "MARKET_UPSTREAM_COOLDOWN_SECONDS", "ZIFANG_MARKET_UPSTREAM_COOLDOWN_SECONDS"
         ),
     )
     cors_origins: Annotated[tuple[str, ...], NoDecode] = Field(

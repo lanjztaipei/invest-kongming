@@ -110,26 +110,96 @@ def test_demo_mode_recovers_to_live_and_caches_once_yfinance_succeeds(
     fetcher = RecoveringMarketDataFetcher({"AAPL": ATR_B_RAW_BARS})
     client = make_client(app_mode="demo", clock=clock, fetcher=fetcher)
 
-    # First call fails -> falls back to bundled snapshot without caching
+    # First call fails -> falls back to bundled snapshot without caching and enters 180s cooldown
     resp1 = client.get("/api/v1/market/AAPL")
     assert resp1.status_code == 200
     assert resp1.json()["warnings"][0]["code"] == "DEMO_SNAPSHOT_FALLBACK"
     assert resp1.json()["cache_hit"] is False
+    assert fetcher.calls == 1
 
-    # Second call succeeds -> uses live data, clears warning, writes PostgreSQL cache
+    # During 180s site-wide cooldown -> skips live fetcher for both AAPL and other uncached tickers
+    clock.advance(seconds=60)
+    resp_cd_aapl = client.get("/api/v1/market/AAPL")
+    assert resp_cd_aapl.status_code == 200
+    assert resp_cd_aapl.json()["warnings"][0]["code"] == "DEMO_SNAPSHOT_FALLBACK"
+    assert fetcher.calls == 1
+
+    clock.advance(seconds=60)
+    resp_cd_nvda = client.get("/api/v1/market/NVDA")
+    assert resp_cd_nvda.status_code == 200
+    assert resp_cd_nvda.json()["warnings"][0]["code"] == "DEMO_SNAPSHOT_FALLBACK"
+    assert fetcher.calls == 1
+
+    # After 180s cooldown expires -> resumes live fetch, clears warning, writes PostgreSQL cache
+    clock.advance(seconds=61)
     resp2 = client.get("/api/v1/market/AAPL")
     assert resp2.status_code == 200
     assert resp2.json()["close"] == "115.82"
     assert resp2.json()["warnings"] == []
     assert resp2.json()["cache_hit"] is False
+    assert fetcher.calls == 2
     with db_session_factory() as db:
         assert db.get(AtrCacheModel, "AAPL_2026-11-20") is not None
 
-    # Third call hits PostgreSQL cache
+    # Next call hits PostgreSQL cache
     resp3 = client.get("/api/v1/market/AAPL")
     assert resp3.status_code == 200
     assert resp3.json()["cache_hit"] is True
     assert fetcher.calls == 2
+
+
+def test_site_wide_upstream_cooldown_blocks_uncached_but_keeps_cached_working(
+    make_client: ClientFactory,
+) -> None:
+    clock = FixedClock(datetime(2026, 11, 23, 11, 0, tzinfo=ET))
+
+    class SelectiveFailingFetcher:
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+
+        def fetch_daily_bars(self, symbol: str) -> list[OHLCBar]:
+            self.calls.append(symbol)
+            if symbol == "AAPL":
+                return list(ATR_B_RAW_BARS)
+            raise RuntimeError("429 Too Many Requests")
+
+    fetcher = SelectiveFailingFetcher()
+    client = make_client(
+        app_mode="self_hosted",
+        clock=clock,
+        fetcher=fetcher,
+        market_upstream_cooldown_seconds=180,
+    )
+
+    # Pre-populate AAPL into PostgreSQL cache
+    assert client.get("/api/v1/market/AAPL").status_code == 200
+    assert fetcher.calls == ["AAPL"]
+
+    # Uncached TSLA fails -> 503 and activates 180s site-wide cooldown
+    r_fail = client.get("/api/v1/market/TSLA")
+    assert r_fail.status_code == 503
+    assert r_fail.json()["code"] == "MARKET_DATA_UNAVAILABLE"
+    assert fetcher.calls == ["AAPL", "TSLA"]
+
+    # During cooldown: another uncached symbol MSFT is short-circuited without hitting fetcher
+    clock.advance(seconds=90)
+    r_cd = client.get("/api/v1/market/MSFT")
+    assert r_cd.status_code == 503
+    assert r_cd.json()["code"] == "MARKET_DATA_UNAVAILABLE"
+    assert "冷卻中" in r_cd.json()["message"]
+    assert fetcher.calls == ["AAPL", "TSLA"]
+
+    # During cooldown: already-cached AAPL still serves 200 cache hit
+    r_cached = client.get("/api/v1/market/AAPL")
+    assert r_cached.status_code == 200
+    assert r_cached.json()["cache_hit"] is True
+    assert fetcher.calls == ["AAPL", "TSLA"]
+
+    # After 180s expires: MSFT retries upstream
+    clock.advance(seconds=91)
+    r_retry = client.get("/api/v1/market/MSFT")
+    assert r_retry.status_code == 503
+    assert fetcher.calls == ["AAPL", "TSLA", "MSFT"]
 
 
 def test_demo_mode_falls_back_on_empty_or_short_live_response(
