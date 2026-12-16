@@ -231,9 +231,9 @@ def test_api_global_rate_limit_returns_429_with_security_headers(
     assert client.get("/api/v1/meta").status_code == 200
 
 
-def test_market_and_force_refresh_rate_limits(make_client: ClientFactory) -> None:
+def test_market_rate_limit_and_cache_only_bypass(make_client: ClientFactory) -> None:
     clock = FixedClock(datetime(2026, 11, 23, 12, 0, tzinfo=UTC))
-    fetcher = FakeMarketDataFetcher({"AAPL": _sample_bars()})
+    fetcher = FakeMarketDataFetcher({"AAPL": _sample_bars(count=120)})
     client = make_client(
         clock=clock,
         fetcher=fetcher,
@@ -241,27 +241,29 @@ def test_market_and_force_refresh_rate_limits(make_client: ClientFactory) -> Non
         rate_limit_window_seconds=60,
         rate_limit_api_per_window=50,
         rate_limit_market_per_window=3,
-        rate_limit_market_refresh_per_window=1,
     )
 
-    # 1st force_refresh succeeds (consumes 1 market_refresh + 1 market token)
-    r_ref1 = client.get("/api/v1/market/AAPL?force_refresh=true")
-    assert r_ref1.status_code == 200
+    # cache_only=true reads PostgreSQL only and does not consume market quota
+    for _ in range(4):
+        r_cache = client.get("/api/v1/market/AAPL?cache_only=true")
+        assert r_cache.status_code == 200
+        assert r_cache.json() is None
 
-    # 2nd force_refresh hits stricter market_refresh limit (1/window)
-    r_ref2 = client.get("/api/v1/market/AAPL?force_refresh=true")
-    assert r_ref2.status_code == 429
-    assert r_ref2.json()["code"] == "RATE_LIMITED"
-    assert int(r_ref2.headers["retry-after"]) >= 1
-
-    # Normal market requests still have 2 remaining tokens (limit=3, 1 used above)
+    # Normal market requests consume the 3 market tokens
+    assert client.get("/api/v1/market/AAPL").status_code == 200
     assert client.get("/api/v1/market/AAPL").status_code == 200
     assert client.get("/api/v1/market/AAPL").status_code == 200
 
-    # 4th market request hits market limit
+    # 4th normal market request hits market limit
     r_mkt_blocked = client.get("/api/v1/market/AAPL")
     assert r_mkt_blocked.status_code == 429
     assert r_mkt_blocked.json()["code"] == "RATE_LIMITED"
+    assert int(r_mkt_blocked.headers["retry-after"]) >= 1
+
+    # cache_only=true still works (returns cached data) under global API quota
+    r_cache_hit = client.get("/api/v1/market/AAPL?cache_only=true")
+    assert r_cache_hit.status_code == 200
+    assert r_cache_hit.json()["cache_hit"] is True
 
 
 def test_demo_session_creation_rate_limit_protects_db_and_allows_existing_cookies(

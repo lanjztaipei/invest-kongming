@@ -3,11 +3,23 @@ import { apiRequest } from "./client";
 
 export function fetchMarketData(
   symbol: string,
-  options: { forceRefresh?: boolean; signal?: AbortSignal } = {},
+  options: { signal?: AbortSignal } = {},
 ): Promise<MarketDataResponse> {
   const normalized = encodeURIComponent(symbol.trim().toUpperCase());
-  const query = options.forceRefresh ? "?force_refresh=true" : "";
-  return apiRequest<MarketDataResponse>(`/api/v1/market/${normalized}${query}`, {
+  return apiRequest<MarketDataResponse>(`/api/v1/market/${normalized}`, {
     signal: options.signal,
   });
+}
+
+export function fetchCachedMarketData(
+  symbol: string,
+  options: { signal?: AbortSignal } = {},
+): Promise<MarketDataResponse | null> {
+  const normalized = encodeURIComponent(symbol.trim().toUpperCase());
+  return apiRequest<MarketDataResponse | null>(
+    `/api/v1/market/${normalized}?cache_only=true`,
+    {
+      signal: options.signal,
+    },
+  );
 }

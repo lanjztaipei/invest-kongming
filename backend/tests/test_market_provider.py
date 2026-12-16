@@ -17,10 +17,16 @@ from tests.test_atr import ATR_A_RAW_BARS, ATR_B_RAW_BARS
 ET = ZoneInfo("America/New_York")
 
 
-def test_market_cache_miss_then_hit_and_force_refresh(db_session_factory, make_client) -> None:
+def test_market_cache_miss_then_hit_and_cache_only(db_session_factory, make_client) -> None:
     clock = FixedClock(datetime(2026, 11, 23, 11, 0, tzinfo=ET))
     fetcher = FakeMarketDataFetcher({"AAPL": ATR_B_RAW_BARS})
     client = make_client(clock=clock, fetcher=fetcher)
+
+    # 0. cache_only=true before cache is populated -> 200 null, never calls fetcher
+    resp_empty_cache = client.get("/api/v1/market/aapl?cache_only=true")
+    assert resp_empty_cache.status_code == 200
+    assert resp_empty_cache.json() is None
+    assert fetcher.call_count.get("AAPL", 0) == 0
 
     # 1. Cache miss -> fetches, filters out intraday 2026-11-23 bar, computes ATR, writes cache
     resp1 = client.get("/api/v1/market/aapl")
@@ -57,11 +63,36 @@ def test_market_cache_miss_then_hit_and_force_refresh(db_session_factory, make_c
     assert body2["warnings"] == []
     assert fetcher.call_count["AAPL"] == 1
 
-    # 3. force_refresh=true -> bypasses cache and refetches
-    resp3 = client.get("/api/v1/market/AAPL?force_refresh=true")
+    # 3. cache_only=true after cache is populated -> returns cached entry without calling fetcher
+    resp3 = client.get("/api/v1/market/AAPL?cache_only=true")
     assert resp3.status_code == 200
-    assert resp3.json()["cache_hit"] is False
-    assert fetcher.call_count["AAPL"] == 2
+    body3 = resp3.json()
+    assert body3 == {
+        "symbol": "AAPL",
+        "trading_date": "2026-11-20",
+        "close": "115.82",
+        "atr_14_pct": "0.026405",
+        "atr_50_pct": "0.026468",
+        "cache_hit": True,
+        "warnings": [],
+    }
+    assert fetcher.call_count["AAPL"] == 1
+
+    # 4. cache_only=true still validates invalid symbol
+    resp_invalid = client.get("/api/v1/market/BAD$SYM?cache_only=true")
+    assert resp_invalid.status_code == 422
+    assert resp_invalid.json()["code"] == "VALIDATION_ERROR"
+
+
+def test_market_cache_only_does_not_trigger_demo_snapshot_fallback(make_client) -> None:
+    clock = FixedClock(datetime(2026, 12, 11, 11, 0, tzinfo=ET))
+    fetcher = FakeMarketDataFetcher({})
+    client = make_client(app_mode="demo", clock=clock, fetcher=fetcher)
+
+    resp = client.get("/api/v1/market/NVDA?cache_only=true")
+    assert resp.status_code == 200
+    assert resp.json() is None
+    assert fetcher.call_count == {}
 
 
 def test_market_rollover_at_2000_et_maintenance_window(db_session_factory, make_client) -> None:

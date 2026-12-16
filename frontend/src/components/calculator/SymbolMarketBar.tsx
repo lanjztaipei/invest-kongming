@@ -2,7 +2,6 @@ import {
   AlertTriangle,
   Database,
   Download,
-  RefreshCw,
   Search,
   Sparkles,
 } from "lucide-react";
@@ -17,7 +16,7 @@ export interface SymbolMarketBarProps {
   marketLoading: boolean;
   marketError: string | null;
   onSelectSavedSymbol: (symbol: string) => void;
-  onLookupSymbol: (symbol: string, forceRefresh?: boolean) => void;
+  onLookupSymbol: (symbol: string) => void;
 }
 
 export function SymbolMarketBar({
@@ -43,7 +42,7 @@ export function SymbolMarketBar({
     if (!cleaned) {
       return;
     }
-    onLookupSymbol(cleaned, false);
+    onLookupSymbol(cleaned);
   };
 
   const hasFallbackWarning =
@@ -114,23 +113,6 @@ export function SymbolMarketBar({
               className={`h-4 w-4 ${marketLoading ? "animate-bounce" : ""}`}
             />
             <span>{marketLoading ? "抓取中…" : "抓取行情與 ATR"}</span>
-          </button>
-          <button
-            type="button"
-            disabled={marketLoading || !inputSymbol.trim()}
-            onClick={() => {
-              const cleaned = inputSymbol.trim().toUpperCase();
-              if (cleaned) {
-                onLookupSymbol(cleaned, true);
-              }
-            }}
-            title="略過快取，重新向行情來源抓取值"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50"
-          >
-            <RefreshCw
-              className={`h-4 w-4 ${marketLoading ? "animate-spin" : ""}`}
-            />
-            <span className="hidden sm:inline">強制更新</span>
           </button>
         </form>
       </div>

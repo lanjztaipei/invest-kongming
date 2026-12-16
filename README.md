@@ -186,7 +186,7 @@ docker run -d --name quant-zifang-local `
 | --- | --- | --- |
 | `GET` | `/api/v1/meta` | 取得目前執行模式（`demo \| self_hosted`）與券商狀態 |
 | `POST` | `/api/v1/demo/reset` | `demo` 模式專用：一鍵重置當前訪客範例持股與訂單 |
-| `GET` | `/api/v1/market/{symbol}?force_refresh=false` | 取得最新已收盤交易日收盤價、ATR14%、ATR50% 與快取／降級狀態 |
+| `GET` | `/api/v1/market/{symbol}?cache_only=false` | 取得最新已收盤交易日收盤價、ATR14%、ATR50% 與快取／降級狀態（`cache_only=true` 僅查共享快取，未命中回傳 `null`） |
 | `POST` | `/api/v1/calculator/compute` | 無狀態試算策略參數、儀表板、既有持股子母單與未來網格表 |
 | `GET` | `/api/v1/holdings` | 列出當前 Session 所有已儲存的股票代號 |
 | `GET` | `/api/v1/holdings/{symbol}` | 取得單一代號的策略參數與持股明細 |
