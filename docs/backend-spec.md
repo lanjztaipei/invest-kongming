@@ -44,6 +44,7 @@
    - 命中即回傳（`cache_hit = true`）；`force_refresh = true` 時略過快取重新抓取並以 `ON CONFLICT DO UPDATE` 原子覆寫。
 3. **行情抓取、過濾與 Demo 降級保底（`YFinanceFetcher` + `DemoSnapshotFetcher` + `filter_closed_bars`）**：
    - 透過 `yfinance.Ticker(symbol).history(period="2y", auto_adjust=True)` 抓取近 2 年日線，禁止使用 `.info`。
+   - **尾端日線 `NaN` 補救**：若 Yahoo Finance 盤後結算延遲導致最新交易日 K 棒的 `Close`（或受 `auto_adjust=True` 連帶影響的 `High`/`Low`/`Close`）暫為 `NaN`，且同一次 `history()` 回應內建的 `ticker.history_metadata`（零額外 HTTP 請求）已有該日期的合法 `regularMarketPrice`、`regularMarketDayHigh`、`regularMarketDayLow`，會自動補齊該筆尾端 K 棒（絕不覆蓋已完整的歷史 K 棒，並由後續 `filter_closed_bars` 統一濾除尚未收盤的盤中日期）。
    - `filter_closed_bars(bars, latest_session)` 僅保留日期 ≤ 最新已收盤交易日的 K 棒（剔除盤中未收盤 K 棒）。
    - 查無資料回 `404 NOT_FOUND`；上游抓取發生連線／限流異常且無降級可用時回 `503 MARKET_DATA_UNAVAILABLE`；過濾後 K 棒少於 `51` 根回 `422 VALIDATION_ERROR`。
    - 若最後一根 K 棒日期落後於預期的最新已收盤交易日（資料延遲或停牌），仍照常回傳實際資料日期並附上 `STALE_MARKET_DATA` 警示，且**不寫入快取**。
