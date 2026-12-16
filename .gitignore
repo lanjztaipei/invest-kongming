@@ -15,6 +15,7 @@ backend/.pytest_cache/
 *.lock
 !uv.lock
 TODO.md
+回測計畫.md
 frontend/node_modules/
 frontend/dist/
 frontend/.vite/
