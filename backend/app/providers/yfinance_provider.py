@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import logging
+import math
 import os
 import shutil
 import tempfile
 import threading
-from collections.abc import Mapping
-from datetime import date, datetime
+from collections.abc import Callable, Mapping
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -205,11 +206,35 @@ class MarketDataProvider:
         cache_repo: AtrCacheRepository,
         clock: Clock,
         fallback_fetcher: MarketDataFetcher | None = None,
+        upstream_cooldown_seconds: int = 180,
     ) -> None:
+        if upstream_cooldown_seconds < 0:
+            raise ValueError("upstream_cooldown_seconds must be >= 0")
         self._fetcher = fetcher
         self._cache_repo = cache_repo
         self._clock = clock
         self._fallback_fetcher = fallback_fetcher
+        self._upstream_cooldown = timedelta(seconds=upstream_cooldown_seconds)
+        self._cooldown_lock = threading.Lock()
+        self._cooldown_until: datetime | None = None
+
+    def _remaining_cooldown_seconds(self, now: datetime) -> int:
+        if self._upstream_cooldown <= timedelta(0):
+            return 0
+        with self._cooldown_lock:
+            if self._cooldown_until is None:
+                return 0
+            remaining = (self._cooldown_until - now).total_seconds()
+            if remaining <= 0:
+                self._cooldown_until = None
+                return 0
+            return max(1, math.ceil(remaining))
+
+    def _activate_upstream_cooldown(self, now: datetime) -> None:
+        if self._upstream_cooldown <= timedelta(0):
+            return
+        with self._cooldown_lock:
+            self._cooldown_until = now + self._upstream_cooldown
 
     def _try_fallback_bars(
         self,
@@ -244,7 +269,12 @@ class MarketDataProvider:
             warnings=(),
         )
 
-    def get_market_data(self, symbol: str) -> MarketDataResult:
+    def get_market_data(
+        self,
+        symbol: str,
+        *,
+        before_live_fetch: Callable[[], None] | None = None,
+    ) -> MarketDataResult:
         normalized_symbol = validate_symbol(symbol)
         now = self._clock.now()
         latest_session = get_latest_closed_session(now)
@@ -264,39 +294,59 @@ class MarketDataProvider:
 
         used_fallback = False
         closed_bars: list[OHLCBar]
-        try:
-            raw_bars = self._fetcher.fetch_daily_bars(normalized_symbol)
-        except Exception as exc:
+
+        remaining_cooldown = self._remaining_cooldown_seconds(now)
+        if remaining_cooldown > 0:
             logger.warning(
-                "Live market fetch failed for %s (%s); checking demo fallback",
+                "Skipping live market fetch for %s during %ss upstream cooldown; checking demo fallback",
                 normalized_symbol,
-                exc,
+                remaining_cooldown,
             )
             fallback_bars = self._try_fallback_bars(normalized_symbol, latest_session)
             if fallback_bars is None:
                 raise MarketDataUnavailableError(
-                    f"無法取得代號 {normalized_symbol} 的即時行情資料，請稍後再試"
-                ) from exc
+                    f"行情來源暫時冷卻中（約 {remaining_cooldown} 秒後重試），請稍後再試"
+                )
             closed_bars = fallback_bars
             used_fallback = True
         else:
-            if not raw_bars:
+            if before_live_fetch is not None:
+                before_live_fetch()
+            try:
+                raw_bars = self._fetcher.fetch_daily_bars(normalized_symbol)
+            except Exception as exc:
+                self._activate_upstream_cooldown(now)
+                logger.warning(
+                    "Live market fetch failed for %s (%s); activated %ss upstream cooldown and checking demo fallback",
+                    normalized_symbol,
+                    exc,
+                    int(self._upstream_cooldown.total_seconds()),
+                )
                 fallback_bars = self._try_fallback_bars(normalized_symbol, latest_session)
                 if fallback_bars is None:
-                    raise NotFoundError(f"查無代號 {normalized_symbol} 的行情資料")
+                    raise MarketDataUnavailableError(
+                        f"無法取得代號 {normalized_symbol} 的即時行情資料，請稍後再試"
+                    ) from exc
                 closed_bars = fallback_bars
                 used_fallback = True
             else:
-                closed_bars = filter_closed_bars(raw_bars, latest_session)
-                if len(closed_bars) < MIN_BARS_FOR_ATR50:
+                if not raw_bars:
                     fallback_bars = self._try_fallback_bars(normalized_symbol, latest_session)
                     if fallback_bars is None:
-                        raise ValidationError(
-                            f"代號 {normalized_symbol} 已收盤 K 棒僅 {len(closed_bars)} 根，"
-                            f"少於 {MIN_BARS_FOR_ATR50} 根無法計算 ATR50"
-                        )
+                        raise NotFoundError(f"查無代號 {normalized_symbol} 的行情資料")
                     closed_bars = fallback_bars
                     used_fallback = True
+                else:
+                    closed_bars = filter_closed_bars(raw_bars, latest_session)
+                    if len(closed_bars) < MIN_BARS_FOR_ATR50:
+                        fallback_bars = self._try_fallback_bars(normalized_symbol, latest_session)
+                        if fallback_bars is None:
+                            raise ValidationError(
+                                f"代號 {normalized_symbol} 已收盤 K 棒僅 {len(closed_bars)} 根，"
+                                f"少於 {MIN_BARS_FOR_ATR50} 根無法計算 ATR50"
+                            )
+                        closed_bars = fallback_bars
+                        used_fallback = True
 
         atr_14 = compute_wilder_atr(closed_bars, 14)
         atr_50 = compute_wilder_atr(closed_bars, 50)

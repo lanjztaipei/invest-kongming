@@ -17,7 +17,7 @@ set -euo pipefail
 #   FORWARDED_ALLOW_IPS    Trusted reverse proxy IPs for X-Forwarded-* headers (default: * behind Cloud Run GFE)
 #   IMAGE_TAG              Docker image tag (default: git short SHA or UTC timestamp)
 #   MIN_INSTANCES          Cloud Run min instances (default: 1 for zero cold start)
-#   MAX_INSTANCES          Cloud Run max instances (default: 3)
+#   MAX_INSTANCES          Cloud Run max instances (default: 2)
 #   MEMORY                 Cloud Run memory limit (default: 1Gi)
 #   CPU                    Cloud Run vCPU limit (default: 1)
 #   DB_POOL_SIZE           SQLAlchemy pool size per instance (default: 3)
@@ -59,7 +59,7 @@ SERVICE_ACCOUNT="${SERVICE_ACCOUNT:-}"
 CORS_ORIGINS="${CORS_ORIGINS:-}"
 FORWARDED_ALLOW_IPS="${FORWARDED_ALLOW_IPS:-*}"
 MIN_INSTANCES="${MIN_INSTANCES:-1}"
-MAX_INSTANCES="${MAX_INSTANCES:-3}"
+MAX_INSTANCES="${MAX_INSTANCES:-2}"
 MEMORY="${MEMORY:-1Gi}"
 CPU="${CPU:-1}"
 DB_POOL_SIZE="${DB_POOL_SIZE:-3}"

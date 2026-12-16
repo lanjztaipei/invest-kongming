@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -44,6 +45,11 @@ class MarketDataResult:
 class MarketDataService(Protocol):
     """High-level market data service interface."""
 
-    def get_market_data(self, symbol: str) -> MarketDataResult: ...
+    def get_market_data(
+        self,
+        symbol: str,
+        *,
+        before_live_fetch: Callable[[], None] | None = None,
+    ) -> MarketDataResult: ...
 
     def get_cached_market_data(self, symbol: str) -> MarketDataResult | None: ...

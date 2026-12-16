@@ -173,6 +173,7 @@ def create_app(
             cache_repo=atr_cache_repo,
             clock=active_clock,
             fallback_fetcher=active_fallback_fetcher,
+            upstream_cooldown_seconds=resolved_settings.market_upstream_cooldown_seconds,
         )
         app_instance.state.demo_session_manager = SqlAlchemyDemoSessionManager(
             session_factory,

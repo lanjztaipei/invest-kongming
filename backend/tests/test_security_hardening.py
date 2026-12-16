@@ -231,39 +231,130 @@ def test_api_global_rate_limit_returns_429_with_security_headers(
     assert client.get("/api/v1/meta").status_code == 200
 
 
-def test_market_rate_limit_and_cache_only_bypass(make_client: ClientFactory) -> None:
+def test_market_rate_limit_charges_cache_miss_only_and_enforces_daily_cap(
+    make_client: ClientFactory,
+) -> None:
     clock = FixedClock(datetime(2026, 11, 23, 12, 0, tzinfo=UTC))
-    fetcher = FakeMarketDataFetcher({"AAPL": _sample_bars(count=120)})
+    bars = _sample_bars(count=120)
+    fetcher = FakeMarketDataFetcher(
+        {
+            "AAPL": bars,
+            "MSFT": bars,
+            "NVDA": bars,
+            "GOOGL": bars,
+            "AMZN": bars,
+        }
+    )
+    client = make_client(
+        clock=clock,
+        fetcher=fetcher,
+        rate_limit_enabled=True,
+        rate_limit_window_seconds=60,
+        rate_limit_api_per_window=100,
+        rate_limit_market_per_window=2,
+        rate_limit_market_per_day=3,
+    )
+
+    # 1. cache_only=true reads PostgreSQL only and never consumes market quota
+    for _ in range(5):
+        r_cache = client.get("/api/v1/market/AAPL?cache_only=true")
+        assert r_cache.status_code == 200
+        assert r_cache.json() is None
+
+    # 2. First cache miss on AAPL -> consumes 1/2 per-minute and 1/3 daily
+    r_aapl = client.get("/api/v1/market/AAPL")
+    assert r_aapl.status_code == 200
+    assert r_aapl.json()["cache_hit"] is False
+    assert fetcher.call_count["AAPL"] == 1
+
+    # 3. Repeated cache hits on AAPL -> consume 0 market tokens (never hit Yahoo)
+    for _ in range(5):
+        r_hit = client.get("/api/v1/market/AAPL")
+        assert r_hit.status_code == 200
+        assert r_hit.json()["cache_hit"] is True
+    assert fetcher.call_count["AAPL"] == 1
+
+    # 4. Second cache miss on MSFT -> consumes 2/2 per-minute and 2/3 daily
+    assert client.get("/api/v1/market/MSFT").status_code == 200
+
+    # 5. Third cache miss within 60s -> blocked by per-minute limit (does NOT burn daily token)
+    r_min_blocked = client.get("/api/v1/market/NVDA")
+    assert r_min_blocked.status_code == 429
+    assert r_min_blocked.json()["code"] == "RATE_LIMITED"
+    assert int(r_min_blocked.headers["retry-after"]) >= 1
+    assert fetcher.call_count.get("NVDA", 0) == 0
+
+    # Even when per-minute limit is exhausted, cached AAPL still succeeds
+    r_hit_while_limited = client.get("/api/v1/market/AAPL")
+    assert r_hit_while_limited.status_code == 200
+    assert r_hit_while_limited.json()["cache_hit"] is True
+
+    # 6. After 61s per-minute window resets -> NVDA succeeds (consumes 3/3 daily)
+    clock.advance(seconds=61)
+    assert client.get("/api/v1/market/NVDA").status_code == 200
+
+    # 7. After another 61s -> per-minute window is fresh, but daily limit (3/day) blocks GOOGL
+    clock.advance(seconds=61)
+    r_day_blocked = client.get("/api/v1/market/GOOGL")
+    assert r_day_blocked.status_code == 429
+    assert r_day_blocked.json()["code"] == "RATE_LIMITED"
+    assert "今日" in r_day_blocked.json()["message"]
+    assert int(r_day_blocked.headers["retry-after"]) >= 1
+    assert fetcher.call_count.get("GOOGL", 0) == 0
+
+    # Cached symbols and cache_only still work even when daily Yahoo quota is exhausted
+    assert client.get("/api/v1/market/NVDA").json()["cache_hit"] is True
+    assert client.get("/api/v1/market/NVDA?cache_only=true").json()["cache_hit"] is True
+
+    # 8. After 24h passes -> daily quota resets and GOOGL succeeds
+    clock.advance(seconds=86_400)
+    r_next_day = client.get("/api/v1/market/GOOGL")
+    assert r_next_day.status_code == 200
+    assert fetcher.call_count["GOOGL"] == 1
+
+
+def test_cooldown_short_circuit_does_not_consume_market_quota(
+    make_client: ClientFactory,
+) -> None:
+    clock = FixedClock(datetime(2026, 11, 23, 12, 0, tzinfo=UTC))
+
+    class FlakyFetcher:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def fetch_daily_bars(self, symbol: str) -> list[OHLCBar]:
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError("429 Too Many Requests")
+            return _sample_bars(count=120)
+
+    fetcher = FlakyFetcher()
     client = make_client(
         clock=clock,
         fetcher=fetcher,
         rate_limit_enabled=True,
         rate_limit_window_seconds=60,
         rate_limit_api_per_window=50,
-        rate_limit_market_per_window=3,
+        rate_limit_market_per_window=2,
+        rate_limit_market_per_day=2,
+        market_upstream_cooldown_seconds=180,
     )
 
-    # cache_only=true reads PostgreSQL only and does not consume market quota
-    for _ in range(4):
-        r_cache = client.get("/api/v1/market/AAPL?cache_only=true")
-        assert r_cache.status_code == 200
-        assert r_cache.json() is None
+    # 1st miss hits upstream -> fails (consumes 1/2 daily quota) and activates 180s cooldown
+    assert client.get("/api/v1/market/TSLA").status_code == 503
+    assert fetcher.calls == 1
 
-    # Normal market requests consume the 3 market tokens
-    assert client.get("/api/v1/market/AAPL").status_code == 200
-    assert client.get("/api/v1/market/AAPL").status_code == 200
-    assert client.get("/api/v1/market/AAPL").status_code == 200
+    # During cooldown: repeated requests return 503 without hitting upstream or burning quota
+    for _ in range(3):
+        r_cd = client.get("/api/v1/market/MSFT")
+        assert r_cd.status_code == 503
+    assert fetcher.calls == 1
 
-    # 4th normal market request hits market limit
-    r_mkt_blocked = client.get("/api/v1/market/AAPL")
-    assert r_mkt_blocked.status_code == 429
-    assert r_mkt_blocked.json()["code"] == "RATE_LIMITED"
-    assert int(r_mkt_blocked.headers["retry-after"]) >= 1
-
-    # cache_only=true still works (returns cached data) under global API quota
-    r_cache_hit = client.get("/api/v1/market/AAPL?cache_only=true")
-    assert r_cache_hit.status_code == 200
-    assert r_cache_hit.json()["cache_hit"] is True
+    # After cooldown expires: remaining 1/2 daily token is still intact and succeeds
+    clock.advance(seconds=181)
+    r_ok = client.get("/api/v1/market/MSFT")
+    assert r_ok.status_code == 200
+    assert fetcher.calls == 2
 
 
 def test_demo_session_creation_rate_limit_protects_db_and_allows_existing_cookies(
