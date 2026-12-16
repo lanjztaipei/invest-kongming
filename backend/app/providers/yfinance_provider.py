@@ -226,24 +226,41 @@ class MarketDataProvider:
             return None
         return fallback_closed
 
-    def get_market_data(self, symbol: str, force_refresh: bool = False) -> MarketDataResult:
+    def get_cached_market_data(self, symbol: str) -> MarketDataResult | None:
+        normalized_symbol = validate_symbol(symbol)
+        now = self._clock.now()
+        latest_session = get_latest_closed_session(now)
+        cache_key = f"{normalized_symbol}_{latest_session.isoformat()}"
+        cached = self._cache_repo.get(cache_key)
+        if cached is None:
+            return None
+        return MarketDataResult(
+            symbol=normalized_symbol,
+            trading_date=cached.trading_date,
+            close=cached.close,
+            atr_14_pct=cached.atr_14_pct,
+            atr_50_pct=cached.atr_50_pct,
+            cache_hit=True,
+            warnings=(),
+        )
+
+    def get_market_data(self, symbol: str) -> MarketDataResult:
         normalized_symbol = validate_symbol(symbol)
         now = self._clock.now()
         latest_session = get_latest_closed_session(now)
         cache_key = f"{normalized_symbol}_{latest_session.isoformat()}"
 
-        if not force_refresh:
-            cached = self._cache_repo.get(cache_key)
-            if cached is not None:
-                return MarketDataResult(
-                    symbol=normalized_symbol,
-                    trading_date=cached.trading_date,
-                    close=cached.close,
-                    atr_14_pct=cached.atr_14_pct,
-                    atr_50_pct=cached.atr_50_pct,
-                    cache_hit=True,
-                    warnings=(),
-                )
+        cached = self._cache_repo.get(cache_key)
+        if cached is not None:
+            return MarketDataResult(
+                symbol=normalized_symbol,
+                trading_date=cached.trading_date,
+                close=cached.close,
+                atr_14_pct=cached.atr_14_pct,
+                atr_50_pct=cached.atr_50_pct,
+                cache_hit=True,
+                warnings=(),
+            )
 
         used_fallback = False
         closed_bars: list[OHLCBar]

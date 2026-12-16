@@ -10,7 +10,7 @@ export {
   updateHoldingLot,
   upsertHolding,
 } from "./holdings";
-export { fetchMarketData } from "./market";
+export { fetchCachedMarketData, fetchMarketData } from "./market";
 export { fetchAppMeta, fetchHealth, resetDemoSession } from "./meta";
 export {
   cancelOrder,

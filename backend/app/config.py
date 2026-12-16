@@ -210,15 +210,6 @@ class Settings(BaseSettings):
             "RATE_LIMIT_MARKET_PER_WINDOW", "ZIFANG_RATE_LIMIT_MARKET_PER_WINDOW"
         ),
     )
-    rate_limit_market_refresh_per_window: int = Field(
-        default=5,
-        ge=1,
-        le=10000,
-        validation_alias=AliasChoices(
-            "RATE_LIMIT_MARKET_REFRESH_PER_WINDOW",
-            "ZIFANG_RATE_LIMIT_MARKET_REFRESH_PER_WINDOW",
-        ),
-    )
     cors_origins: Annotated[tuple[str, ...], NoDecode] = Field(
         default=(),
         validation_alias=AliasChoices("CORS_ORIGINS", "ZIFANG_CORS_ORIGINS"),

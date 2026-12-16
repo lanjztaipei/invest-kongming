@@ -48,8 +48,6 @@ _SETTINGS_ENV_KEYS = (
     "ZIFANG_RATE_LIMIT_DEMO_SESSION_PER_WINDOW",
     "RATE_LIMIT_MARKET_PER_WINDOW",
     "ZIFANG_RATE_LIMIT_MARKET_PER_WINDOW",
-    "RATE_LIMIT_MARKET_REFRESH_PER_WINDOW",
-    "ZIFANG_RATE_LIMIT_MARKET_REFRESH_PER_WINDOW",
     "CORS_ORIGINS",
     "ZIFANG_CORS_ORIGINS",
     "STATIC_DIR",
@@ -84,7 +82,6 @@ def test_settings_defaults_without_env_file(clean_settings_env: None) -> None:
     assert cfg.rate_limit_api_per_window == 120
     assert cfg.rate_limit_demo_session_per_window == 10
     assert cfg.rate_limit_market_per_window == 30
-    assert cfg.rate_limit_market_refresh_per_window == 5
     assert cfg.cors_origins == DEFAULT_CORS_ORIGINS
     assert cfg.static_dir is None
 
@@ -178,7 +175,6 @@ def test_settings_is_immutable(clean_settings_env: None) -> None:
         ("RATE_LIMIT_API_PER_WINDOW", "0"),
         ("RATE_LIMIT_DEMO_SESSION_PER_WINDOW", "0"),
         ("RATE_LIMIT_MARKET_PER_WINDOW", "0"),
-        ("RATE_LIMIT_MARKET_REFRESH_PER_WINDOW", "0"),
         ("CORS_ORIGINS", ","),
         ("CORS_ORIGINS", '["  "]'),
         ("CORS_ORIGINS", "*"),
@@ -273,7 +269,6 @@ def test_settings_rate_limit_and_demo_quota_aliases(
     monkeypatch.setenv("ZIFANG_RATE_LIMIT_API_PER_WINDOW", "60")
     monkeypatch.setenv("ZIFANG_RATE_LIMIT_DEMO_SESSION_PER_WINDOW", "4")
     monkeypatch.setenv("ZIFANG_RATE_LIMIT_MARKET_PER_WINDOW", "12")
-    monkeypatch.setenv("ZIFANG_RATE_LIMIT_MARKET_REFRESH_PER_WINDOW", "2")
     monkeypatch.setenv("ZIFANG_DEMO_MAX_ACTIVE_SESSIONS", "100")
     monkeypatch.setenv("ZIFANG_DEMO_MAX_SYMBOLS_PER_SESSION", "10")
     monkeypatch.setenv("ZIFANG_DEMO_MAX_LOTS_PER_SYMBOL", "50")
@@ -285,7 +280,6 @@ def test_settings_rate_limit_and_demo_quota_aliases(
     assert cfg.rate_limit_api_per_window == 60
     assert cfg.rate_limit_demo_session_per_window == 4
     assert cfg.rate_limit_market_per_window == 12
-    assert cfg.rate_limit_market_refresh_per_window == 2
     assert cfg.demo_max_active_sessions == 100
     assert cfg.demo_max_symbols_per_session == 10
     assert cfg.demo_max_lots_per_symbol == 50

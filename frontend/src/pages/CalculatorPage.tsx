@@ -2,6 +2,7 @@ import { AlertCircle, Loader2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   computeStrategy,
+  fetchCachedMarketData,
   fetchHolding,
   fetchMarketData,
   getErrorMessage,
@@ -23,9 +24,9 @@ import type {
   MarketDataResponse,
 } from "../types/api";
 import {
+  applyMarketDataToHoldingForm,
   buildComputeRequest,
   DEFAULT_CALCULATOR_FORM,
-  formFromHolding,
   pctInputToRatio,
   ratioToPctInput,
   type CalculatorFormState,
@@ -98,19 +99,35 @@ export function CalculatorPage() {
 
     async function loadSavedHolding(sym: string) {
       try {
-        const holding = await fetchHolding(sym, controller.signal);
+        const [holding, cachedMarket] = await Promise.all([
+          fetchHolding(sym, controller.signal),
+          fetchCachedMarketData(sym, { signal: controller.signal }).catch(
+            (err) => {
+              if (err instanceof DOMException && err.name === "AbortError") {
+                throw err;
+              }
+              return null;
+            },
+          ),
+        ]);
         if (cancelled) {
           return;
         }
         setLoadedHolding(holding);
         setSimulateNewMode(false);
-        setMarketData((prev) => (prev?.symbol === holding.symbol ? prev : null));
-        setMarketError(null);
-        setAtrMeta({
-          source: holding.atr_source,
-          date: holding.atr_date,
+        setMarketData((prev) => {
+          if (cachedMarket) {
+            return cachedMarket;
+          }
+          return prev?.symbol === holding.symbol ? prev : null;
         });
-        setForm(formFromHolding(holding));
+        setMarketError(null);
+        setAtrMeta(
+          cachedMarket && holding.atr_source !== "manual"
+            ? { source: "fetched", date: cachedMarket.trading_date }
+            : { source: holding.atr_source, date: holding.atr_date },
+        );
+        setForm(applyMarketDataToHoldingForm(holding, cachedMarket));
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") {
           return;
@@ -227,7 +244,8 @@ export function CalculatorPage() {
   const handleSelectSavedSymbol = useCallback(
     (sym: string) => {
       if (sym === activeSymbol && loadedHolding?.symbol === sym) {
-        setForm(formFromHolding(loadedHolding, marketData?.symbol === sym ? marketData.close : ""));
+        const matchingMarket = marketData?.symbol === sym ? marketData : null;
+        setForm(applyMarketDataToHoldingForm(loadedHolding, matchingMarket));
         setSimulateNewMode(false);
         return;
       }
@@ -237,7 +255,7 @@ export function CalculatorPage() {
   );
 
   const handleLookupSymbol = useCallback(
-    async (rawSymbol: string, forceRefresh = false) => {
+    async (rawSymbol: string) => {
       const sym = rawSymbol.trim().toUpperCase();
       if (!sym) {
         return;
@@ -267,7 +285,6 @@ export function CalculatorPage() {
         }
 
         const market = await fetchMarketData(sym, {
-          forceRefresh,
           signal: controller.signal,
         });
         if (controller.signal.aborted) {
@@ -281,11 +298,11 @@ export function CalculatorPage() {
         const atr50Input = ratioToPctInput(market.atr_50_pct, "1.90");
 
         if (targetHolding) {
-          setForm({
-            ...formFromHolding(targetHolding, market.close),
-            atr_14_pct_input: atr14Input,
-            atr_50_pct_input: atr50Input,
-          });
+          setForm(
+            applyMarketDataToHoldingForm(targetHolding, market, {
+              overrideManualAtr: true,
+            }),
+          );
         } else {
           setForm((prev) => ({
             ...prev,
@@ -421,8 +438,8 @@ export function CalculatorPage() {
         marketLoading={marketLoading}
         marketError={marketError}
         onSelectSavedSymbol={handleSelectSavedSymbol}
-        onLookupSymbol={(sym, force) => {
-          void handleLookupSymbol(sym, force);
+        onLookupSymbol={(sym) => {
+          void handleLookupSymbol(sym);
         }}
       />
 

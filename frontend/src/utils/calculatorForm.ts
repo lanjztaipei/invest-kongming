@@ -3,6 +3,7 @@ import type {
   CalculatorComputeRequest,
   HoldingResponse,
   LotInput,
+  MarketDataResponse,
 } from "../types/api";
 
 export interface CalculatorFormState {
@@ -95,6 +96,25 @@ export function formFromHolding(
     atr_14_pct_input: ratioToPctInput(holding.atr_14_pct, "2.00"),
     atr_50_pct_input: ratioToPctInput(holding.atr_50_pct, "1.90"),
     current_price: currentPrice,
+  };
+}
+
+export function applyMarketDataToHoldingForm(
+  holding: HoldingResponse,
+  market: MarketDataResponse | null,
+  options: { overrideManualAtr?: boolean } = {},
+): CalculatorFormState {
+  if (!market) {
+    return formFromHolding(holding);
+  }
+  const baseForm = formFromHolding(holding, market.close);
+  if (holding.atr_source === "manual" && !options.overrideManualAtr) {
+    return baseForm;
+  }
+  return {
+    ...baseForm,
+    atr_14_pct_input: ratioToPctInput(market.atr_14_pct, "2.00"),
+    atr_50_pct_input: ratioToPctInput(market.atr_50_pct, "1.90"),
   };
 }
 

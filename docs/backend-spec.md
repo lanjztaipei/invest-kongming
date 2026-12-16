@@ -41,7 +41,7 @@
      - **提前收盤日（如感恩節隔天 13:00 ET 收盤）**：切點為 **17:00 ET**（對齊提前收盤日盤後結束時間）。
 2. **快取（PostgreSQL `atr_cache` 資料表，全域共享）**：
    - 鍵為 `SYMBOL_YYYY-MM-DD`（代號轉大寫），值含 `symbol`、`trading_date`、`close`（`NUMERIC(20,2)`）、`atr_14_pct`（`NUMERIC(12,6)`）、`atr_50_pct`（`NUMERIC(12,6)`）、`fetched_at`。
-   - 命中即回傳（`cache_hit = true`）；`force_refresh = true` 時略過快取重新抓取並以 `ON CONFLICT DO UPDATE` 原子覆寫。
+   - 命中即回傳（`cache_hit = true`）；支援 `cache_only = true` 唯讀共享快取查詢（命中回傳快取資料，未命中回傳 `200` `null` 且不觸發上游抓取或 Demo 快照降級），供前端載入／切換標的時自動帶入已快取之最新收盤與 ATR。
 3. **行情抓取、過濾與 Demo 降級保底（`YFinanceFetcher` + `DemoSnapshotFetcher` + `filter_closed_bars`）**：
    - 透過 `yfinance.Ticker(symbol).history(period="2y", auto_adjust=True)` 抓取近 2 年日線，禁止使用 `.info`。
    - **尾端日線 `NaN` 補救**：若 Yahoo Finance 盤後結算延遲導致最新交易日 K 棒的 `Close`（或受 `auto_adjust=True` 連帶影響的 `High`/`Low`/`Close`）暫為 `NaN`，且同一次 `history()` 回應內建的 `ticker.history_metadata`（零額外 HTTP 請求）已有該日期的合法 `regularMarketPrice`、`regularMarketDayHigh`、`regularMarketDayLow`，會自動補齊該筆尾端 K 棒（絕不覆蓋已完整的歷史 K 棒，並由後續 `filter_closed_bars` 統一濾除尚未收盤的盤中日期）。
@@ -192,7 +192,7 @@
 | `GET` | `/health` | 健康檢查，回傳 `{"status": "ok"}` |
 | `GET` | `/api/v1/meta` | 回傳執行模式 `app_mode`（`demo \| self_hosted`）、`broker` 與 `demo_reset_enabled` |
 | `POST` | `/api/v1/demo/reset` | `demo` 模式專用：清空當前訪客持股與訂單並重建 5 檔範例資料 |
-| `GET` | `/api/v1/market/{symbol}?force_refresh=false` | 取得最新已收盤交易日、收盤價、`atr_14_pct`、`atr_50_pct`、`cache_hit`、`warnings`（`demo` 模式支援快照降級） |
+| `GET` | `/api/v1/market/{symbol}?cache_only=false` | 取得最新已收盤交易日、收盤價、`atr_14_pct`、`atr_50_pct`、`cache_hit`、`warnings`（`cache_only=true` 僅查全域快取，未命中回 `null`；`demo` 模式正常查詢支援快照降級） |
 | `POST` | `/api/v1/calculator/compute` | 無狀態試算（不寫庫），回傳 `params_summary`、`dashboard`、`holdings`、`future_grid` |
 | `GET` | `/api/v1/holdings` | 列出當前 Session 所有已儲存股票代號（依字母排序） |
 | `GET` | `/api/v1/holdings/{symbol}` | 取得單一代號的策略參數、ATR 設定與持股列表 |
