@@ -7,6 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.core.fees import FeePreset
 from app.schemas.common import DecimalInput, StrictIntInput, WarningSchema
 
 
@@ -17,6 +18,7 @@ class LotInputSchema(BaseModel):
     shares: StrictIntInput
     filled_at: str | None = None
     note: str | None = None
+    buy_fee: DecimalInput = Decimal("0")
 
 
 class CalculatorComputeRequest(BaseModel):
@@ -30,11 +32,25 @@ class CalculatorComputeRequest(BaseModel):
     take_profit_atr_mult: DecimalInput = Decimal("0.5")
     max_depth_atr_mult: DecimalInput = Decimal("6")
     realized_profit: DecimalInput = Decimal("0")
+    realized_fees: DecimalInput = Decimal("0")
     base_profit_pool: DecimalInput = Decimal("0")
+    fee_preset: FeePreset = "zero"
+    fee_per_share: DecimalInput | None = None
+    fee_rate_pct: DecimalInput | None = None
+    fee_min: DecimalInput | None = None
+    fee_max_pct: DecimalInput | None = None
     atr_14_pct: DecimalInput
     atr_50_pct: DecimalInput
     holdings: list[LotInputSchema] = Field(default_factory=list)
     current_price: DecimalInput | None = None
+
+
+class FeeScheduleSchema(BaseModel):
+    preset: FeePreset
+    per_share: str
+    rate_pct: str
+    min_fee: str
+    max_pct: str | None
 
 
 class ReverseBuySchema(BaseModel):
@@ -52,10 +68,14 @@ class ComputedLotSchema(BaseModel):
     shares: int
     filled_at: str | None
     note: str | None
+    buy_fee: str
     take_profit_price: str | None
     take_profit_trail_pct: str | None
     take_profit_reached: bool | None
     expected_profit: str | None
+    estimated_sell_fee: str | None
+    expected_net_profit: str | None
+    fee_drag_pct: str | None
     projected_base_pool: str | None
     retain_shares: int
     sell_shares: int
@@ -66,6 +86,9 @@ class ReverseSellSchema(BaseModel):
     sell_trigger_price: str
     sell_trail_pct: str
     expected_profit: str
+    estimated_sell_fee: str
+    expected_net_profit: str
+    fee_drag_pct: str | None
     projected_base_pool: str
     retain_shares: int
     sell_shares: int
@@ -78,6 +101,7 @@ class FutureGridLevelSchema(BaseModel):
     buy_max_price: str
     buy_stop_limit_price: str
     buy_shares: int
+    estimated_buy_fee: str
     cumulative_investment: str
     take_profit_price: str
     breached: bool | None
@@ -102,6 +126,11 @@ class StrategyDashboardSchema(BaseModel):
     average_cost: str | None
     budget: str
     realized_profit: str
+    realized_fees: str
+    open_buy_fees: str
+    total_fees_paid: str
+    net_realized_profit: str
+    realized_fee_drag_pct: str | None
     effective_budget: str
     base_profit_pool: str
     invested_capital: str
@@ -115,6 +144,7 @@ class StrategyDashboardSchema(BaseModel):
 class CalculatorComputeResponse(BaseModel):
     symbol: str
     mode: Literal["new", "rebalance"]
+    fee_schedule: FeeScheduleSchema
     params_summary: StrategyParamsSummarySchema
     dashboard: StrategyDashboardSchema
     holdings: list[ComputedLotSchema]
