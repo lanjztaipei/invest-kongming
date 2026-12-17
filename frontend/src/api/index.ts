@@ -5,6 +5,8 @@ export {
   deleteHolding,
   deleteHoldingLot,
   fetchHolding,
+  fetchHoldingSettlements,
+  fetchPortfolioFeeSummary,
   listHoldingSymbols,
   settleHoldingLot,
   updateHoldingLot,

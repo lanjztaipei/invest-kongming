@@ -52,6 +52,7 @@ export function OrderDetailDrawer({
   const [rejectReason, setRejectReason] = useState("");
   const [fillPrice, setFillPrice] = useState("");
   const [fillShares, setFillShares] = useState("");
+  const [fillActualFee, setFillActualFee] = useState("");
 
   useEffect(() => {
     if (!orderId) {
@@ -72,6 +73,7 @@ export function OrderDetailDrawer({
           res.limit_price ?? res.stop_price ?? res.trigger_price ?? "",
         );
         setFillShares(String(res.shares));
+        setFillActualFee(res.estimated_fee ?? "");
       })
       .catch((err) => {
         if (err instanceof DOMException && err.name === "AbortError") return;
@@ -133,9 +135,11 @@ export function OrderDetailDrawer({
     try {
       const trimmedPrice = fillPrice.trim();
       const trimmedShares = fillShares.trim();
+      const trimmedFee = fillActualFee.trim();
       const updated = await simulateFillOrder(order.id, {
         filled_price: trimmedPrice || null,
         filled_shares: trimmedShares ? Number(trimmedShares) : null,
+        actual_fee: trimmedFee || null,
       });
       setOrder(updated);
       onOrderUpdated(updated, "已模擬成交");
@@ -322,6 +326,22 @@ export function OrderDetailDrawer({
                       : "—"}
                   </dd>
                 </div>
+                <div>
+                  <dt className="text-slate-500">預估手續費 estimated_fee</dt>
+                  <dd className="tabular-nums mt-0.5 font-mono text-slate-900">
+                    {order.estimated_fee !== null
+                      ? formatCurrency(order.estimated_fee)
+                      : "—"}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-slate-500">實際手續費 actual_fee</dt>
+                  <dd className="tabular-nums mt-0.5 font-mono font-semibold text-rose-700">
+                    {order.actual_fee !== null
+                      ? formatCurrency(order.actual_fee)
+                      : "—"}
+                  </dd>
+                </div>
                 {order.order_group_id && (
                   <div className="col-span-2">
                     <dt className="text-slate-500">父子單群組 ID</dt>
@@ -368,13 +388,13 @@ export function OrderDetailDrawer({
                     onSubmit={(e) => void handleSimulateFill(e)}
                     className="mt-3 space-y-3"
                   >
-                    <div className="grid grid-cols-2 gap-2.5">
+                    <div className="grid grid-cols-3 gap-2.5">
                       <div>
                         <label
                           htmlFor="sim-fill-price"
                           className="block text-[11px] font-medium text-slate-700"
                         >
-                          模擬成交價（選填）
+                          成交價（選填）
                         </label>
                         <input
                           id="sim-fill-price"
@@ -390,7 +410,7 @@ export function OrderDetailDrawer({
                           htmlFor="sim-fill-shares"
                           className="block text-[11px] font-medium text-slate-700"
                         >
-                          模擬成交股數（選填）
+                          成交股數（選填）
                         </label>
                         <input
                           id="sim-fill-shares"
@@ -400,6 +420,24 @@ export function OrderDetailDrawer({
                           max={order.shares}
                           value={fillShares}
                           onChange={(e) => setFillShares(e.target.value)}
+                          className="tabular-nums mt-1 w-full rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-emerald-500 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="sim-fill-fee"
+                          className="block text-[11px] font-medium text-slate-700"
+                        >
+                          實際手續費 ($)
+                        </label>
+                        <input
+                          id="sim-fill-fee"
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          placeholder={order.estimated_fee ?? "0.00"}
+                          value={fillActualFee}
+                          onChange={(e) => setFillActualFee(e.target.value)}
                           className="tabular-nums mt-1 w-full rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-emerald-500 focus:outline-none"
                         />
                       </div>

@@ -74,6 +74,16 @@ export function SubmitConfirmModal({
     return total.toFixed(2);
   }, [orders]);
 
+  const totalEstimatedFee = useMemo(() => {
+    let total = new Decimal(0);
+    for (const order of orders) {
+      if (order.estimated_fee) {
+        total = total.plus(order.estimated_fee);
+      }
+    }
+    return total.toFixed(2);
+  }, [orders]);
+
   if (!open || orders.length === 0) {
     return null;
   }
@@ -146,7 +156,8 @@ export function SubmitConfirmModal({
                   <th className="px-3 py-2.5">方向 / 單別</th>
                   <th className="px-3 py-2.5 text-right">股數</th>
                   <th className="px-3 py-2.5 text-right">觸發 / 止損 / 限價</th>
-                  <th className="px-3.5 py-2.5 text-right">預估金額</th>
+                  <th className="px-3 py-2.5 text-right">預估金額</th>
+                  <th className="px-3.5 py-2.5 text-right">預估手續費</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -192,8 +203,13 @@ export function SubmitConfirmModal({
                         .filter(Boolean)
                         .join(" / ")}
                     </td>
-                    <td className="tabular-nums px-3.5 py-2.5 text-right font-mono font-semibold text-slate-900">
+                    <td className="tabular-nums px-3 py-2.5 text-right font-mono font-semibold text-slate-900">
                       {formatCurrency(order.estimated_notional)}
+                    </td>
+                    <td className="tabular-nums px-3.5 py-2.5 text-right font-mono text-rose-700">
+                      {order.estimated_fee !== null
+                        ? formatCurrency(order.estimated_fee)
+                        : "—"}
                     </td>
                   </tr>
                 ))}
@@ -209,11 +225,19 @@ export function SubmitConfirmModal({
                 {idempotencyKey}
               </code>
             </div>
-            <div>
-              <span className="text-slate-500">總預估名目金額：</span>
-              <strong className="tabular-nums font-mono text-sm font-bold text-slate-900">
-                {formatCurrency(totalEstimatedNotional)}
-              </strong>
+            <div className="flex flex-wrap items-center gap-4">
+              <div>
+                <span className="text-slate-500">總預估名目金額：</span>
+                <strong className="tabular-nums font-mono text-sm font-bold text-slate-900">
+                  {formatCurrency(totalEstimatedNotional)}
+                </strong>
+              </div>
+              <div>
+                <span className="text-slate-500">總預估手續費：</span>
+                <strong className="tabular-nums font-mono text-sm font-bold text-rose-700">
+                  {formatCurrency(totalEstimatedFee)}
+                </strong>
+              </div>
             </div>
           </div>
 

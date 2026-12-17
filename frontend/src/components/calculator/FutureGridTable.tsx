@@ -1,5 +1,7 @@
+import Decimal from "decimal.js";
 import { AlertCircle, ArrowUpRight, Grid3x3 } from "lucide-react";
 import type { FutureGridLevel } from "../../types/api";
+import { getFeeDragInfo } from "../../utils/fees";
 import {
   formatCurrency,
   formatPercent,
@@ -79,7 +81,7 @@ export function FutureGridTable({
                 <th className="px-3 py-3 text-right">累積投入金額</th>
                 <th className="px-3 py-3 text-right">反向停利觸發</th>
                 <th className="px-3 py-3 text-right">賣出 / 留股</th>
-                <th className="px-4 py-3 text-right">單層預估獲利 / 池餘</th>
+                <th className="px-4 py-3 text-right">單層預估淨利 / 費損 / 池餘</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -160,7 +162,12 @@ export function FutureGridTable({
                     </td>
 
                     <td className="tabular-nums px-3 py-3 text-right font-mono font-medium text-indigo-700">
-                      {formatCurrency(row.cumulative_investment)}
+                      <div>{formatCurrency(row.cumulative_investment)}</div>
+                      {new Decimal(row.estimated_buy_fee).gt(0) && (
+                        <div className="mt-0.5 text-[10px] font-normal text-slate-400">
+                          含買費 {formatCurrency(row.estimated_buy_fee)}
+                        </div>
+                      )}
                     </td>
 
                     <td className="px-3 py-3 text-right">
@@ -192,14 +199,55 @@ export function FutureGridTable({
                     </td>
 
                     <td className="tabular-nums px-4 py-3 text-right font-mono">
-                      <div className="font-semibold text-emerald-700">
-                        {formatCurrency(row.reverse_sell.expected_profit, {
-                          signed: true,
-                        })}
-                      </div>
-                      <div className="mt-0.5 text-[11px] text-slate-500">
-                        池餘 {formatCurrency(row.reverse_sell.projected_base_pool)}
-                      </div>
+                      {(() => {
+                        const roundTripFee = new Decimal(
+                          row.estimated_buy_fee,
+                        ).plus(row.reverse_sell.estimated_sell_fee);
+                        const hasFee = !isZeroShares && roundTripFee.gt(0);
+                        const netVal = new Decimal(
+                          row.reverse_sell.expected_net_profit,
+                        );
+                        const dragInfo = getFeeDragInfo(
+                          row.reverse_sell.fee_drag_pct,
+                          row.reverse_sell.expected_net_profit,
+                          roundTripFee.toFixed(2),
+                        );
+                        return (
+                          <>
+                            <div className="flex items-center justify-end gap-1.5">
+                              <span
+                                className={`font-semibold ${
+                                  !isZeroShares && netVal.lte(0)
+                                    ? "text-rose-700"
+                                    : "text-emerald-700"
+                                }`}
+                              >
+                                {formatCurrency(
+                                  row.reverse_sell.expected_net_profit,
+                                  { signed: true },
+                                )}
+                              </span>
+                              {hasFee && (
+                                <span
+                                  title={`毛利 ${formatCurrency(row.reverse_sell.expected_profit)} · 買費 ${formatCurrency(row.estimated_buy_fee)} + 賣費 ${formatCurrency(row.reverse_sell.estimated_sell_fee)}`}
+                                  className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${dragInfo.badgeClass}`}
+                                >
+                                  費 {dragInfo.pctText}
+                                </span>
+                              )}
+                            </div>
+                            <div className="mt-0.5 text-[11px] text-slate-500">
+                              {hasFee
+                                ? `費 -${formatCurrency(roundTripFee.toFixed(2))} · `
+                                : ""}
+                              池餘{" "}
+                              {formatCurrency(
+                                row.reverse_sell.projected_base_pool,
+                              )}
+                            </div>
+                          </>
+                        );
+                      })()}
                     </td>
                   </tr>
                 );

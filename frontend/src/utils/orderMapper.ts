@@ -7,6 +7,7 @@ import type {
   OrderSourceKind,
   OrderStatus,
 } from "../types/api";
+import { estimateOrderFee } from "./fees";
 
 export interface OrderCandidateBundle {
   /** Stable selection key within a single CalculatorComputeResponse */
@@ -78,6 +79,7 @@ export function buildOrderCandidates(
             limit_price: lot.price,
             outside_rth: outsideRth,
             client_ref: "init-base",
+            estimated_fee: lot.buy_fee,
           },
         ],
       });
@@ -99,6 +101,7 @@ export function buildOrderCandidates(
             trail_pct: lot.take_profit_trail_pct,
             outside_rth: outsideRth,
             client_ref: parentRef,
+            estimated_fee: lot.estimated_sell_fee ?? "0.00",
           }
         : {
             symbol: result.symbol,
@@ -110,6 +113,7 @@ export function buildOrderCandidates(
             limit_price: lot.take_profit_price,
             outside_rth: outsideRth,
             client_ref: parentRef,
+            estimated_fee: lot.estimated_sell_fee ?? "0.00",
           };
 
       const drafts: OrderDraftRequest[] = [parentDraft];
@@ -127,6 +131,11 @@ export function buildOrderCandidates(
           trail_pct: lot.reverse_buy.buy_trail_pct,
           outside_rth: outsideRth,
           parent_client_ref: parentRef,
+          estimated_fee: estimateOrderFee(
+            lot.reverse_buy.shares,
+            lot.reverse_buy.buy_max_price,
+            result.fee_schedule,
+          ),
         });
       }
 
@@ -163,6 +172,7 @@ export function buildOrderCandidates(
       trail_pct: level.buy_trail_pct,
       outside_rth: outsideRth,
       client_ref: parentRef,
+      estimated_fee: level.estimated_buy_fee,
     };
 
     const drafts: OrderDraftRequest[] = [parentDraft];
@@ -181,6 +191,7 @@ export function buildOrderCandidates(
               trail_pct: level.reverse_sell.sell_trail_pct,
               outside_rth: outsideRth,
               parent_client_ref: parentRef,
+              estimated_fee: level.reverse_sell.estimated_sell_fee,
             }
           : {
               symbol: result.symbol,
@@ -192,6 +203,7 @@ export function buildOrderCandidates(
               limit_price: level.reverse_sell.sell_trigger_price,
               outside_rth: outsideRth,
               parent_client_ref: parentRef,
+              estimated_fee: level.reverse_sell.estimated_sell_fee,
             },
       );
     }

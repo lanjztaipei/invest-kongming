@@ -79,6 +79,7 @@ export function CalculatorPage() {
         type: lot.type,
         price: lot.price,
         shares: lot.shares,
+        buy_fee: lot.buy_fee,
         filled_at: lot.filled_at,
         note: lot.note,
       })),
@@ -310,6 +311,7 @@ export function CalculatorPage() {
             initial_price: market.close,
             current_price: market.close,
             realized_profit: "0",
+            realized_fees: "0",
             base_profit_pool: "0",
             atr_14_pct_input: atr14Input,
             atr_50_pct_input: atr50Input,
@@ -353,6 +355,16 @@ export function CalculatorPage() {
       return;
     }
 
+    const feeRatePct =
+      form.fee_preset === "zero"
+        ? "0.000000"
+        : (pctInputToRatio(form.fee_rate_pct_input || "0") ?? "0.000000");
+    const trimmedMaxPct = form.fee_max_pct_input.trim();
+    const feeMaxPct =
+      form.fee_preset === "zero" || trimmedMaxPct === ""
+        ? null
+        : pctInputToRatio(trimmedMaxPct);
+
     setSaving(true);
     try {
       const updated = await upsertHolding(sym, {
@@ -365,7 +377,17 @@ export function CalculatorPage() {
         take_profit_atr_mult: form.take_profit_atr_mult.trim(),
         max_depth_atr_mult: form.max_depth_atr_mult.trim(),
         realized_profit: form.realized_profit.trim(),
+        realized_fees: form.realized_fees.trim() || "0",
         base_profit_pool: form.base_profit_pool.trim(),
+        fee_preset: form.fee_preset,
+        ...(form.fee_preset !== "zero"
+          ? {
+              fee_per_share: form.fee_per_share.trim() || "0",
+              fee_rate_pct: feeRatePct,
+              fee_min: form.fee_min.trim() || "0",
+              fee_max_pct: feeMaxPct,
+            }
+          : {}),
         atr_14_pct: atr14,
         atr_50_pct: atr50,
         atr_source: atr14 && atr50 ? (atrMeta.source ?? "manual") : null,

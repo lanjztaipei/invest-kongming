@@ -2,8 +2,10 @@ import type {
   AddLotResponse,
   DeleteHoldingResponse,
   HoldingResponse,
+  HoldingSettlementsResponse,
   HoldingsListResponse,
   LotMutationRequest,
+  PortfolioFeeSummaryResponse,
   SettleLotRequest,
   SettleLotResponse,
   UpsertHoldingRequest,
@@ -94,5 +96,25 @@ export function settleHoldingLot(
       method: "POST",
       body: payload,
     },
+  );
+}
+
+export function fetchHoldingSettlements(
+  symbol: string,
+  signal?: AbortSignal,
+): Promise<HoldingSettlementsResponse> {
+  return apiRequest<HoldingSettlementsResponse>(
+    `/api/v1/holdings/${encodeSymbol(symbol)}/settlements`,
+    { signal },
+  );
+}
+
+export function fetchPortfolioFeeSummary(
+  recentLimit = 50,
+  signal?: AbortSignal,
+): Promise<PortfolioFeeSummaryResponse> {
+  return apiRequest<PortfolioFeeSummaryResponse>(
+    `/api/v1/settlements/summary?recent_limit=${encodeURIComponent(String(recentLimit))}`,
+    { signal },
   );
 }

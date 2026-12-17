@@ -1,6 +1,11 @@
 import { Calculator, ChevronDown, ChevronUp, Save } from "lucide-react";
 import { useState } from "react";
-import type { CalculatorFormState } from "../../utils/calculatorForm";
+import type { FeePreset } from "../../types/api";
+import {
+  feePresetPatch,
+  type CalculatorFormState,
+} from "../../utils/calculatorForm";
+import { FEE_PRESET_MAP, FEE_PRESET_OPTIONS } from "../../utils/fees";
 
 export interface StrategyParamsFormProps {
   form: CalculatorFormState;
@@ -188,12 +193,21 @@ export function StrategyParamsForm({
         />
         <NumberInput
           id="param-realized-profit"
-          label="累計已實現獲利"
+          label="累計已實現毛利"
           specKey="realized_profit"
           prefix="$"
           step="0.01"
           value={form.realized_profit}
           onChange={(v) => onChange({ realized_profit: v })}
+        />
+        <NumberInput
+          id="param-realized-fees"
+          label="累計已結算手續費"
+          specKey="realized_fees"
+          prefix="$"
+          step="0.01"
+          value={form.realized_fees}
+          onChange={(v) => onChange({ realized_fees: v })}
         />
         <NumberInput
           id="param-base-profit-pool"
@@ -204,6 +218,80 @@ export function StrategyParamsForm({
           value={form.base_profit_pool}
           onChange={(v) => onChange({ base_profit_pool: v })}
         />
+      </div>
+
+      {/* Broker Fee Schedule */}
+      <div className="mt-4 border-t border-slate-100 pt-3.5">
+        <div className="flex items-baseline justify-between gap-1">
+          <label
+            htmlFor="param-fee-preset"
+            className="text-xs font-semibold text-slate-700"
+          >
+            券商手續費方案
+          </label>
+          <span className="font-mono text-[10px] text-slate-400">
+            fee_preset
+          </span>
+        </div>
+        <select
+          id="param-fee-preset"
+          value={form.fee_preset}
+          onChange={(e) =>
+            onChange(feePresetPatch(e.target.value as FeePreset))
+          }
+          className="mt-1.5 w-full rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs font-medium text-slate-900 transition-colors focus:border-sky-500 focus:bg-white focus:outline-none"
+        >
+          {FEE_PRESET_OPTIONS.map((opt) => (
+            <option key={opt.preset} value={opt.preset}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
+        <p className="mt-1 text-[11px] text-slate-500">
+          {FEE_PRESET_MAP[form.fee_preset].description}
+        </p>
+
+        {form.fee_preset !== "zero" && (
+          <div className="mt-2.5 grid grid-cols-2 gap-2.5">
+            <NumberInput
+              id="param-fee-per-share"
+              label="每股費用"
+              specKey="per_share"
+              prefix="$"
+              step="0.0005"
+              value={form.fee_per_share}
+              onChange={(v) => onChange({ fee_per_share: v })}
+            />
+            <NumberInput
+              id="param-fee-rate-pct"
+              label="比例費率"
+              specKey="rate_pct"
+              suffix="%"
+              step="0.01"
+              value={form.fee_rate_pct_input}
+              onChange={(v) => onChange({ fee_rate_pct_input: v })}
+            />
+            <NumberInput
+              id="param-fee-min"
+              label="最低低消"
+              specKey="fee_min"
+              prefix="$"
+              step="0.05"
+              value={form.fee_min}
+              onChange={(v) => onChange({ fee_min: v })}
+            />
+            <NumberInput
+              id="param-fee-max-pct"
+              label="費率上限"
+              specKey="max_pct"
+              suffix="%"
+              step="0.1"
+              placeholder="無上限"
+              value={form.fee_max_pct_input}
+              onChange={(v) => onChange({ fee_max_pct_input: v })}
+            />
+          </div>
+        )}
       </div>
 
       {/* Advanced ATR Multipliers */}

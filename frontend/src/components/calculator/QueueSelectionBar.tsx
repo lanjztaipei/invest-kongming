@@ -255,11 +255,19 @@ export function QueueSelectionBar({
               </div>
 
               {preview && (
-                <div className="text-right">
-                  <span className="text-slate-500">預估總名目金額：</span>
-                  <strong className="tabular-nums font-mono text-sm font-bold text-slate-900">
-                    {formatCurrency(preview.total_estimated_notional)}
-                  </strong>
+                <div className="flex flex-wrap items-center gap-4 text-right">
+                  <div>
+                    <span className="text-slate-500">預估總名目金額：</span>
+                    <strong className="tabular-nums font-mono text-sm font-bold text-slate-900">
+                      {formatCurrency(preview.total_estimated_notional)}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">預估總手續費：</span>
+                    <strong className="tabular-nums font-mono text-sm font-bold text-rose-700">
+                      {formatCurrency(preview.total_estimated_fee)}
+                    </strong>
+                  </div>
                 </div>
               )}
             </div>
@@ -312,8 +320,9 @@ export function QueueSelectionBar({
                             觸發 / 止損 / 限價
                           </th>
                           <th className="px-3 py-2.5 text-right">追蹤緩衝</th>
+                          <th className="px-3 py-2.5 text-right">預估金額</th>
                           <th className="px-3.5 py-2.5 text-right">
-                            預估金額
+                            預估手續費
                           </th>
                         </tr>
                       </thead>
@@ -386,8 +395,11 @@ export function QueueSelectionBar({
                                   ? formatPercent(item.trail_pct)
                                   : "—"}
                               </td>
-                              <td className="tabular-nums px-3.5 py-2.5 text-right font-mono font-semibold text-slate-900">
+                              <td className="tabular-nums px-3 py-2.5 text-right font-mono font-semibold text-slate-900">
                                 {formatCurrency(item.estimated_notional)}
+                              </td>
+                              <td className="tabular-nums px-3.5 py-2.5 text-right font-mono text-rose-700">
+                                {formatCurrency(item.estimated_fee)}
                               </td>
                             </tr>
                           );
