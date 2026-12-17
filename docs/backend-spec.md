@@ -23,11 +23,11 @@
   - `403`：`FORBIDDEN` / `DEMO_MODE_ONLY`（限 `demo` 模式的端點於 `self_hosted` 下呼叫時）
   - `409`：`BASE_LOT_EXISTS` / `INVALID_ORDER_STATE` / `IDEMPOTENCY_CONFLICT`
   - `503`：`MARKET_DATA_UNAVAILABLE`（上游行情抓取失敗且無降級快照可用時）
-- **策略警示格式**：`warnings: [{"code": "...", "message": "..."}]`（繁體中文）；同時命中多項時全數回傳，固定順序為 `NO_POSITION`、`BUDGET_EXHAUSTED`、`GRID_FULL`。
+- **策略警示格式**：`warnings: [{"code": "...", "message": "..."}]`（繁體中文）；同時命中多項時全數回傳，固定順序為阻斷型警示 `NO_POSITION`、`BUDGET_EXHAUSTED`、`GRID_FULL`（任一命中時 `future_grid = []`），其後附加非阻斷型提示警示 `HIGH_FEE_DRAG`（當任一既有網格或未來網格有正手續費且侵蝕毛利超過 `15%` 或導致預估淨利 `≤ 0` 時觸發，不阻斷網格展開）。
 - **持久化、雙執行模式與環境設定**：
   - 使用 `pydantic-settings`（`BaseSettings`）自動載入環境變數與 `.env`（系統環境變數優先，專案根目錄附 `.env.example` 範本）；支援 `ENV`（`dev | prod`，預設 `dev`）、`APP_MODE`（`self_hosted | demo`，預設 `self_hosted`）、`LOG_LEVEL`（預設 `INFO`）、`DATABASE_URL`（PostgreSQL 連線字串，支援 `postgresql://`、`postgres://`、`postgresql+psycopg://` 與 Cloud SQL Unix Socket）、連線池參數（`DB_POOL_SIZE`、`DB_MAX_OVERFLOW`、`DB_POOL_TIMEOUT`、`DB_ECHO`）、Demo Session 參數（`DEMO_SESSION_TTL_HOURS`、`DEMO_COOKIE_NAME`）與 `CORS_ORIGINS`（逗號分隔 `http(s)://host[:port]`，禁止萬用字元 `*` 或結尾斜線），並相容 `ZIFANG_*` 前綴別名。
-  - **純 PostgreSQL + SQLAlchemy 2.0 + Alembic**：持股設定（`holdings`）、持股明細（`holding_lots`）、全域行情快取（`atr_cache`）、Demo 訪客工作階段（`demo_sessions`）、人工審查委託（`orders`）與送單冪等鍵（`order_submissions`）皆以 SQLAlchemy 2.0 Typed ORM 搭配 PostgreSQL 原生 `NUMERIC` 儲存（零 `FLOAT`），結構演進一律由 `backend/alembic/` 版本化管理（`alembic upgrade head`）。
-  - **Session 資料隔離與免登入 Demo**：`self_hosted` 模式固定使用 `session_id = "default"`；`demo` 模式透過同源 `HttpOnly Cookie`（`SameSite=Lax`、`prod` 啟用 `Secure`）為每位訪客建立獨立隔離空間（含 TTL 過期自動清理），首次造訪、Cookie 過期或資料庫查無時皆透明自動建立並預載 5 檔美股／ETF 範例持股（`AAPL`、`GOOGL`、`MSFT`、`NVDA`、`GLDM`），絕不回 `404`。
+  - **純 PostgreSQL + SQLAlchemy 2.0 + Alembic**：持股設定與費率（`holdings`）、持股明細與買入手續費（`holding_lots`）、不可變歷史停利結算與手續費帳本（`settlement_records`）、全域行情快取（`atr_cache`）、Demo 訪客工作階段（`demo_sessions`）、人工審查委託與預估／實填手續費（`orders`）與送單冪等鍵（`order_submissions`）皆以 SQLAlchemy 2.0 Typed ORM 搭配 PostgreSQL 原生 `NUMERIC` 儲存（零 `FLOAT`），結構演進一律由 `backend/alembic/` 版本化管理（`alembic upgrade head`）。
+  - **Session 資料隔離與免登入 Demo**：`self_hosted` 模式固定使用 `session_id = "default"`；`demo` 模式透過同源 `HttpOnly Cookie`（`SameSite=Lax`、`prod` 啟用 `Secure`）為每位訪客建立獨立隔離空間（含 TTL 過期自動清理），首次造訪、Cookie 過期或資料庫查無時皆透明自動建立並預載 5 檔美股／ETF 範例持股（`AAPL`、`GOOGL`、`MSFT`、`NVDA`、`GLDM`，含預設券商費率、買入手續費與對應之歷史 `settlement_records`），絕不回 `404`。
   - 應用啟動元件初始化（日誌層級、Windows 非 ASCII `CURL_CA_BUNDLE` 檢查、SQLAlchemy 連線池、`MarketDataProvider`、`SqlAlchemyDemoSessionManager` 與時鐘注入）與優雅關閉（`engine.dispose()`）統一透過 FastAPI `lifespan` 管理；`HoldingsRepository` 與 `BrokerAdapter` 皆為 Request-scoped `Depends` 依賴注入，不讓 ORM Model 或 SQL 洩漏至 Router 層。
 
 ---
@@ -72,66 +72,91 @@
   - `stop_limit_slippage_atr_mult`（預設 `0.05`）：止損限價滑點緩衝 ATR 倍數
   - `take_profit_atr_mult`（預設 `0.5`）：單層停利間距 ATR 倍數
   - `max_depth_atr_mult`（預設 `6`）：最大覆蓋深度 ATR 倍數
-  - `realized_profit`（預設 `0`）：累計已實現獲利
+  - `realized_profit`（預設 `0`）：累計已實現**毛利**（Gross Realized Profit）
+  - `realized_fees`（預設 `0`）：已結算網格累計總手續費（含買入費＋賣出費）
   - `base_profit_pool`（預設 `0`）：底倉獲利池餘額
+  - `fee_preset`（預設 `"zero"`）：券商手續費範本（`zero | ibkr_tiered | ibkr_fixed | percentage | custom`）
+  - `fee_per_share`、`fee_rate_pct`、`fee_min`、`fee_max_pct`（皆選填，省略時依 `fee_preset` 預設值帶入；顯式傳入 `fee_max_pct = null` 可清除上限）
   - `atr_14_pct`、`atr_50_pct`：14 日與 50 日 ATR 百分比
-  - `holdings`（預設空）：已成交持股明細
+  - `holdings`（預設空）：已成交持股明細（每筆 lot 含選填 `buy_fee`，預設 `0`）
   - `current_price`（選填）：目前市價
 - `initial_price` 與 `base_ratio` 皆為必填；`initial_price` 在新建倉與實戰模式下皆作為所有網格線的固定錨點基準價（`anchor_price`）。
 - **驗證條件（不通過回 `422 VALIDATION_ERROR`）**：
   - `symbol` 轉大寫後須符合 `^[A-Z0-9.\-]{1,10}$`
   - `budget > 0`、`initial_price > 0`、`0 < base_ratio ≤ 1`
   - `grid_step_atr_mult > 0`、`trail_buffer_atr_mult ≥ 0`、`stop_limit_slippage_atr_mult ≥ 0`、`take_profit_atr_mult > 0`、`max_depth_atr_mult > 0`
-  - `realized_profit ≥ 0`、`base_profit_pool ≥ 0`
+  - `realized_profit ≥ 0`、`realized_fees ≥ 0`、`base_profit_pool ≥ 0`
+  - 手續費參數：`fee_preset` 須為 5 種合法值之一、`fee_per_share ≥ 0`、`0 ≤ fee_rate_pct < 1`、`fee_min ≥ 0`、`fee_max_pct` 若非 `null` 須滿足 `0 < fee_max_pct ≤ 1`；且 `fee_preset = "zero"` 時 `fee_per_share`、`fee_rate_pct`、`fee_min` 皆須為 `0`
   - `0 < atr_14_pct < 1`、`0 < atr_50_pct < 1`、`grid_step_pct < 1`、`⌊max_depth_atr_mult / grid_step_atr_mult⌋ ≤ 100`
   - `current_price` 若提供必須 `> 0`
-  - 每筆 lot：`type` 僅能為 `base`（最多 1 筆）或 `grid`、`price > 0`、`shares` 為 `≥ 1` 的整數
+  - 每筆 lot：`type` 僅能為 `base`（最多 1 筆）或 `grid`、`price > 0`、`shares` 為 `≥ 1` 的整數、`buy_fee ≥ 0`
 
-### 3.2 核心衍生參數（`params_summary`）
+### 3.2 手續費預估引擎（`backend/app/core/fees.py`）與核心衍生參數（`params_summary`）
 
-- `effective_budget = budget + realized_profit`
-- `effective_atr_pct = max(atr_50_pct, atr_14_pct)`
-- `grid_step_pct = grid_step_atr_mult × effective_atr_pct`（單層網格間距比例）
-- `trail_buffer_pct = round_trail_pct(trail_buffer_atr_mult × atr_14_pct)`（追蹤緩衝比例，取至小數第 4 位即百分比第 2 位；後續所有公式皆使用此捨入值）
-- `stop_limit_slippage_pct = stop_limit_slippage_atr_mult × atr_14_pct`（止損限價滑點緩衝比例；API 輸出以 `round_ratio` 取至小數第 6 位）
-- `take_profit_pct = take_profit_atr_mult × atr_14_pct`（單層停利間距比例）
-- `total_grid_levels = max(1, ⌊max_depth_atr_mult / grid_step_atr_mult⌋)`（總網格層數）
-- `remaining_grid_levels = total_grid_levels − filled_grid_count`（剩餘可用網格層數）
-- `max_safe_drop_pct = round_ratio(1 − (1 − grid_step_pct)^total_grid_levels)`（滿倉最大安全覆蓋跌幅比例）
+- **5 種內建手續費範本（`FEE_PRESET_DEFAULTS`，美股賣出監管費合併估算）**：
+  - `zero`（免手續費）：`per_share = 0`、`rate_pct = 0`、`min_fee = 0`、`max_pct = null`
+  - `ibkr_tiered`（IBKR 階梯式）：`per_share = 0.0035`、`rate_pct = 0`、`min_fee = 0.35`、`max_pct = 0.01`（1%）
+  - `ibkr_fixed`（IBKR 固定式）：`per_share = 0.005`、`rate_pct = 0`、`min_fee = 1.00`、`max_pct = 0.01`（1%）
+  - `percentage`（百分比／複委託）：預設 `per_share = 0`、`rate_pct = 0.0015`（0.15%）、`min_fee = 15.00`、`max_pct = null`（支援自訂覆寫）
+  - `custom`（自訂）：預設全零，自由組合 `per_share`、`rate_pct`、`min_fee`、`max_pct`
+- **單邊手續費估算（`estimate_order_fee(shares, price, schedule)`）**：
+  - 若 `shares = 0`、`price ≤ 0` 或 `schedule.is_zero`，回傳 `"0.00"`。
+  - 否則計算 `notional = shares × price`、`raw_fee = shares × per_share + notional × rate_pct`；依 IBKR 規則先套用低消 `fee = max(raw_fee, min_fee)`，再於 `max_pct` 非空時套用上限 `fee = min(fee, notional × max_pct)`，最後以 `round_price` 捨入至小數第 2 位。
+- **手續費侵蝕率（Fee Drag）與分級門檻**：
+  - `fee_drag_pct = compute_fee_drag_pct(total_fee, gross_profit) = round_ratio(total_fee / gross_profit)`（`gross_profit ≤ 0` 時回傳 `null`）。
+  - 門檻定義：`FEE_DRAG_WARN_THRESHOLD = 0.05`（5%）、`FEE_DRAG_HIGH_THRESHOLD = 0.15`（15%）；當 `total_fee > 0` 且（`gross_profit ≤ 0` 或 `total_fee / gross_profit > 0.15`）即判定為高侵蝕，於試算回應附加 `HIGH_FEE_DRAG` 警示。
+- **方案 A 嚴格現金流有效總預算**：
+  - `open_buy_fees = Σ(lot.buy_fee)`（新建倉模式為建議底倉之預估買入費）
+  - `total_fees_paid = realized_fees + open_buy_fees`
+  - `effective_budget = budget + realized_profit − total_fees_paid`
+  - `net_realized_profit = realized_profit − realized_fees`
+  - `realized_fee_drag_pct = compute_fee_drag_pct(realized_fees, realized_profit)`
+- **衍生波動率與網格參數（`params_summary`）**：
+  - `effective_atr_pct = max(atr_50_pct, atr_14_pct)`
+  - `grid_step_pct = grid_step_atr_mult × effective_atr_pct`（單層網格間距比例）
+  - `trail_buffer_pct = round_trail_pct(trail_buffer_atr_mult × atr_14_pct)`（追蹤緩衝比例，取至小數第 4 位即百分比第 2 位；後續所有公式皆使用此捨入值）
+  - `stop_limit_slippage_pct = stop_limit_slippage_atr_mult × atr_14_pct`（止損限價滑點緩衝比例；API 輸出以 `round_ratio` 取至小數第 6 位）
+  - `take_profit_pct = take_profit_atr_mult × atr_14_pct`（單層停利間距比例）
+  - `total_grid_levels = max(1, ⌊max_depth_atr_mult / grid_step_atr_mult⌋)`（總網格層數）
+  - `remaining_grid_levels = total_grid_levels − filled_grid_count`（剩餘可用網格層數）
+  - `max_safe_drop_pct = round_ratio(1 − (1 − grid_step_pct)^total_grid_levels)`（滿倉最大安全覆蓋跌幅比例）
 
 ### 3.3 模式與錨點
 
 - **固定錨點原則**：只要存在持股部位，所有網格線永遠以初始建倉基準價 `initial_price` 為固定錨點（`anchor_price = initial_price`），建立時間不變的固定價格座標系，不隨已成交價格、停利結算或留股加權成本而移動。
 - **新建倉模式（`mode = "new"`，`holdings` 為空）**：
-  - `initial_base_shares = ⌊effective_budget × base_ratio / initial_price⌋`
+  - `available_budget = budget + realized_profit − realized_fees`；`available_budget ≤ 0` 時 `initial_base_shares = 0`，否則先算 `⌊available_budget × base_ratio / initial_price⌋`，非零費率時若 `shares × initial_price + est_fee > available_budget` 則逐股遞減至符合嚴格現金流約束。
+  - `estimated_base_buy_fee = estimate_order_fee(initial_base_shares, initial_price, fee_schedule)`（`initial_base_shares = 0` 時為 `"0.00"`），計入 `open_buy_fees` 與 `total_fees_paid`。
   - `invested_capital = initial_base_shares × initial_price`
   - `anchor_price = initial_price`（`initial_base_shares = 0` 時為 `null`）
   - `filled_grid_count = 0`
-  - `initial_base_shares > 0` 時，回傳一筆建議底倉（`type = "base"`、`id = null`、`price = initial_price`、`shares = initial_base_shares`）；`initial_base_shares = 0` 時 `holdings = []`。
+  - `initial_base_shares > 0` 時，回傳一筆建議底倉（`type = "base"`、`id = null`、`price = initial_price`、`shares = initial_base_shares`、`buy_fee = estimated_base_buy_fee`）；`initial_base_shares = 0` 時 `holdings = []`。
 - **實戰模式（`mode = "rebalance"`，`holdings` 不為空）**：
+  - `open_buy_fees = Σ(lot.buy_fee)`
   - `invested_capital = Σ(price × shares)`
   - `anchor_price = initial_price`
   - `filled_grid_count = type 為 "grid" 的筆數`
 - **儀表板指標（`dashboard`）**：
   - `total_shares`、`base_shares`、`grid_shares`、`average_cost = round_price(invested_capital / total_shares)`（無持股時為 `null`）
-  - `budget`、`realized_profit`、`effective_budget`、`base_profit_pool`、`invested_capital`、`remaining_cash = round_price(effective_budget − invested_capital)`
-  - `utilization_pct = round_ratio(invested_capital / effective_budget)`
+  - `budget`、`realized_profit`（累計毛利）、`realized_fees`、`open_buy_fees`、`total_fees_paid`、`net_realized_profit`、`realized_fee_drag_pct`
+  - `effective_budget`、`base_profit_pool`、`invested_capital`、`remaining_cash = round_price(effective_budget − invested_capital)`
+  - `utilization_pct = round_ratio(invested_capital / effective_budget)`（若 `effective_budget ≤ 0`，有投入時為 `"1.000000"`、無投入時為 `"0.000000"`）
   - `remaining_coverage_pct = round_ratio(1 − (1 − grid_step_pct)^remaining_grid_levels)`（`remaining_grid_levels ≤ 0` 時為 `"0.000000"`）
   - `anchor_price`、`warnings`
 
 ### 3.4 已成交持股明細與停利子母單（`holdings`）
 
 - **`type = "base"`（底倉不掛停利單）**：
-  - `take_profit_price = null`、`take_profit_trail_pct = null`、`take_profit_reached = null`、`expected_profit = null`、`projected_base_pool = null`、`retain_shares = 0`、`sell_shares = 0`、`reverse_buy = null`。
+  - 輸出 `buy_fee = round_price(lot.buy_fee)`；`take_profit_price`、`take_profit_trail_pct`、`take_profit_reached`、`expected_profit`、`estimated_sell_fee`、`expected_net_profit`、`fee_drag_pct`、`projected_base_pool`、`reverse_buy` 皆為 `null`，`retain_shares = 0`、`sell_shares = 0`。
 - **`type = "grid"`（依 `take_profit_price` 由低到高遞進累計底倉獲利池）**：
   - 內部先對所有 `grid` 持股計算 `take_profit_price = round_price(price × (1 + take_profit_pct))`，並依 `(take_profit_price, 原輸入索引)` 升冪排序逐層試算（低價網格先賣出、獲利依序進入底倉獲利池；API 回傳的 `holdings` 列表仍**保留原輸入順序**）。
   - 初始 `running_pool = base_profit_pool`，逐筆計算：
     1. `take_profit_trail_pct = round_ratio(trail_buffer_pct)`、`take_profit_reached = (current_price ≥ take_profit_price)`（未提供 `current_price` 時為 `null`）。
-    2. 保守估算賣價（期望中值）：`estimated_exit_price = take_profit_price × (1 − 0.5 × trail_buffer_pct)`（保留全精度）。
-    3. 預估獲利：`expected_profit = shares × (estimated_exit_price − price)`；可用底倉池：`available_base_pool = running_pool + expected_profit × base_ratio`。
-    4. 留股與賣股：`retain_shares = min(shares, max(0, ⌊available_base_pool / estimated_exit_price⌋))`（`estimated_exit_price > 0` 時）、`sell_shares = shares − retain_shares`。
-    5. 留股後結餘池：`running_pool = available_base_pool − retain_shares × estimated_exit_price`（傳遞給下一筆較高 `take_profit_price` 的 `grid` lot）。
-    6. API 輸出：`expected_profit = round_price(expected_profit)`、`projected_base_pool = round_price(running_pool)`（**留股後結餘池**）。
+    2. 保守估算賣價（期望中值）：`estimated_exit_price = take_profit_price × (1 − 0.5 × trail_buffer_pct)`（保留全精度）；預估毛利 `expected_profit = shares × (estimated_exit_price − price)`。
+    3. 留股／賣股與賣出手續費兩階段收斂（`_solve_grid_exit_retention`）：先以 `sell_shares = shares` 估算 `estimated_sell_fee`，計算預估淨利 `expected_net_profit = expected_profit − buy_fee − estimated_sell_fee`、可用底倉池 `available_base_pool = running_pool + max(0, expected_net_profit) × base_ratio` 與 `retain_shares = min(shares, max(0, ⌊available_base_pool / estimated_exit_price⌋))`，若 `sell_shares = shares − retain_shares` 變動則重算一次 `estimated_sell_fee` 與 `expected_net_profit`（100% 留股時 `sell_shares = 0`、賣出費自動為 `"0.00"`）。
+    4. 留股後結餘池：`running_pool = available_base_pool − retain_shares × estimated_exit_price`（傳遞給下一筆較高 `take_profit_price` 的 `grid` lot）。
+    5. 侵蝕率：`lot_total_fee = buy_fee + estimated_sell_fee`、`fee_drag_pct = compute_fee_drag_pct(lot_total_fee, expected_profit)`；若命中高侵蝕門檻則標記觸發 `HIGH_FEE_DRAG`。
+    6. API 輸出：`buy_fee`、`expected_profit = round_price(expected_profit)`、`estimated_sell_fee`、`expected_net_profit = round_price(expected_net_profit)`、`fee_drag_pct`、`projected_base_pool = round_price(running_pool)`（**留股後結餘池**）。
   - 反向回補買入子單 `reverse_buy`：
     - `buy_trigger_price = round_price(take_profit_price × (1 − grid_step_pct))`
     - `buy_trail_pct = round_ratio(trail_buffer_pct)`
@@ -141,35 +166,38 @@
 
 ### 3.5 邊界條件與未來加碼網格（`future_grid`，固定刻度 `level = filled_grid_count + 1…total_grid_levels`）
 
-- `remaining_grid_levels = total_grid_levels − filled_grid_count`，依序檢查以下條件並加入警示：
+- `remaining_grid_levels = total_grid_levels − filled_grid_count`，依序檢查以下阻斷條件並加入警示：
   1. `invested_capital ≤ 0` → `NO_POSITION`
-  2. `invested_capital ≥ effective_budget` → `BUDGET_EXHAUSTED`
+  2. `effective_budget ≤ 0` 或 `invested_capital ≥ effective_budget` → `BUDGET_EXHAUSTED`
   3. `remaining_grid_levels ≤ 0` → `GRID_FULL`
-- 任一警示成立時，`future_grid` 回傳 `[]`；否則依序產生剩餘 `step = 1…remaining_grid_levels` 步，對應固定座標系的絕對網格層數 `level = filled_grid_count + step`（即第 `filled_grid_count + 1` 層至第 `total_grid_levels` 層；新建倉 `filled_grid_count = 0` 時為 `1…total_grid_levels`）。不針對跳空低開、滑價或部分停利額外過濾價位或防範重複／密集掛單，盤中雜訊交由追蹤限價單（Trail Limit）處理：
+- 任一阻斷警示成立時，`future_grid` 回傳 `[]`（`HIGH_FEE_DRAG` 屬提示警示，不阻斷網格展開）；否則依序產生剩餘 `step = 1…remaining_grid_levels` 步，對應固定座標系的絕對網格層數 `level = filled_grid_count + step`（即第 `filled_grid_count + 1` 層至第 `total_grid_levels` 層；新建倉 `filled_grid_count = 0` 時為 `1…total_grid_levels`）。不針對跳空低開、滑價或部分停利額外過濾價位或防範重複／密集掛單，盤中雜訊交由追蹤限價單（Trail Limit）處理：
   1. `capital_growth_rate = (effective_budget / invested_capital)^(1 / remaining_grid_levels) − 1`
   2. `buy_trigger_price = round_price(anchor_price × (1 − grid_step_pct)^level)`（後續計算一律採用捨入後的 `buy_trigger_price`）
   3. `buy_trail_pct = round_ratio(trail_buffer_pct)`、`buy_max_price = round_price(buy_trigger_price × (1 + trail_buffer_pct))`（最高買入價／止損價）、`buy_stop_limit_price = round_price(buy_max_price × (1 + stop_limit_slippage_pct))`（止損限價）
   4. `target_cumulative_capital = invested_capital × (1 + capital_growth_rate)^step`；最後一層（`step = remaining_grid_levels`，即 `level = total_grid_levels`）直接設為 `effective_budget`
-  5. `level_budget = target_cumulative_capital − (invested_capital + cumulative_expected_cost)`，其中每層預估投入成本為 `level_expected_cost = buy_shares × buy_trigger_price × (1 + 0.5 × trail_buffer_pct)`
-  6. `buy_shares = max(0, ⌊level_budget / (buy_trigger_price × (1 + trail_buffer_pct))⌋)`（`buy_shares = 0` 的層照常輸出）
-  7. `cumulative_investment = round_price(invested_capital + cumulative_expected_cost)`（累加至本層）
+  5. `level_budget = target_cumulative_capital − (invested_capital + cumulative_expected_cost)`
+  6. `buy_shares = max(0, ⌊level_budget / (buy_trigger_price × (1 + trail_buffer_pct))⌋)`；估算本層買入費 `estimated_buy_fee = estimate_order_fee(buy_shares, buy_trigger_price, fee_schedule)`，非零費率時若 `buy_shares × max_unit_cost + estimated_buy_fee > level_budget` 則逐股遞減並重估手續費（`buy_shares = 0` 的層照常輸出）
+  7. 每層預估投入成本（含預估買入費）：`level_expected_cost = buy_shares × buy_trigger_price × (1 + 0.5 × trail_buffer_pct) + estimated_buy_fee`；`cumulative_investment = round_price(invested_capital + cumulative_expected_cost)`（累加至本層，確保滿倉不超買）
   8. `take_profit_price = round_price(buy_trigger_price × (1 + take_profit_pct))`、`breached = (current_price ≤ buy_trigger_price)`（未提供 `current_price` 時為 `null`）
   9. `reverse_sell`（**各層維持以當下 `base_profit_pool` 獨立試算，不跨層累計**）：
      - `sell_trigger_price = take_profit_price`、`sell_trail_pct = round_ratio(trail_buffer_pct)`
      - 保守估算賣價：`estimated_exit_price = take_profit_price × (1 − 0.5 × trail_buffer_pct)`
-     - `level_expected_profit = buy_shares × (estimated_exit_price − buy_trigger_price)`、`available_base_pool = base_profit_pool + level_expected_profit × base_ratio`
-     - `retain_shares = min(buy_shares, max(0, ⌊available_base_pool / estimated_exit_price⌋))`、`sell_shares = buy_shares − retain_shares`
-     - API 輸出：`expected_profit = round_price(level_expected_profit)`、`projected_base_pool = round_price(available_base_pool − retain_shares × estimated_exit_price)`（**留股後結餘池**）
+     - 預估毛利 `level_expected_profit = buy_shares × (estimated_exit_price − buy_trigger_price)`，同 `_solve_grid_exit_retention` 以本層 `estimated_buy_fee` 與 `base_profit_pool` 求解 `retain_shares`、`sell_shares`、`estimated_sell_fee`、`expected_net_profit` 與留股後結餘池 `projected_base_pool`
+     - `fee_drag_pct = compute_fee_drag_pct(estimated_buy_fee + estimated_sell_fee, level_expected_profit)`（`buy_shares = 0` 時為 `null`；高侵蝕時標記 `HIGH_FEE_DRAG`）
+     - API 輸出：`expected_profit`、`estimated_sell_fee`、`expected_net_profit`、`fee_drag_pct`、`projected_base_pool`、`retain_shares`、`sell_shares`（外層同時輸出 `estimated_buy_fee`）
 
-### 3.6 停利結算運算（`compute_settlement`）
+### 3.6 停利結算運算（`compute_settlement` 與 `settlement_records` 不可變帳本）
 
-對已成交的 `grid` lot 以實際出場價 `exit_price` 結算（非 `grid` lot 或 `exit_price ≤ lot.price` 回 `422`）：
-1. `realized_gain = lot_shares × (exit_price − lot.price)`、`available_base_pool = base_profit_pool + realized_gain × base_ratio`。
-2. `retain_shares` 若未提供，自動取 `min(lot_shares, max(0, ⌊available_base_pool / exit_price⌋))`；若手動提供，須滿足整數 `0 ≤ retain_shares ≤ lot_shares` 且 `retain_shares × exit_price ≤ available_base_pool`，否則回 `422`。
-3. `sell_shares = lot_shares − retain_shares`。
-4. `new_realized_profit = round_price(realized_profit + realized_gain)`。
-5. `new_base_profit_pool = round_price(available_base_pool − retain_shares × exit_price)`。
-6. 若 `retain_shares > 0`：已有 `base` lot 時以 `exit_price` 併入並更新為加權平均價 `round_price((existing_base_shares × existing_base_price + retain_shares × exit_price) / (existing_base_shares + retain_shares))`；無 `base` lot 時新增一筆 `type = "base"`、`shares = retain_shares`、`price = round_price(exit_price)`。
+對已成交的 `grid` lot 以實際出場價 `exit_price` 結算（非 `grid` lot 或 `exit_price ≤ lot.price` 或手續費為負回 `422`）：
+1. **賣出手續費決定**：若請求顯式傳入 `exit_fee` 則驗證並採用（允許覆寫為券商實際帳單金額）；若未提供且標的費率非零，則依 `retain_shares`（或兩階段預估自動留股後之 `sell_shares`）套用標的 `FeeSchedule` 自動估算（`sell_shares = 0` 時為 `"0.00"`）。
+2. `gross_gain = lot_shares × (exit_price − lot.price)`、`total_fee = buy_fee + exit_fee`、`net_gain = gross_gain − total_fee`。
+3. 撥入底倉池改採扣費後淨利：`available_base_pool = base_profit_pool + max(0, net_gain) × base_ratio`（避免虛增留股或透支現金池）。
+4. `retain_shares` 若未提供，自動取 `min(lot_shares, max(0, ⌊available_base_pool / exit_price⌋))`；若手動提供，須滿足整數 `0 ≤ retain_shares ≤ lot_shares` 且 `retain_shares × exit_price ≤ available_base_pool`，否則回 `422`。
+5. `sell_shares = lot_shares − retain_shares`。
+6. `new_realized_profit = round_price(realized_profit + gross_gain)`、`new_realized_fees = round_price(realized_fees + total_fee)`、`fee_drag_pct = compute_fee_drag_pct(total_fee, gross_gain)`。
+7. `new_base_profit_pool = round_price(available_base_pool − retain_shares × exit_price)`。
+8. 若 `retain_shares > 0`：已有 `base` lot 時以 `exit_price` 併入並更新為加權平均價 `round_price((existing_base_shares × existing_base_price + retain_shares × exit_price) / (existing_base_shares + retain_shares))`（留股不產生新買單，`base.buy_fee` 不變）；無 `base` lot 時新增一筆 `type = "base"`、`shares = retain_shares`、`price = round_price(exit_price)`、`buy_fee = "0.00"`。
+9. 同一 PostgreSQL 原子交易內寫入一筆不可變 `settlement_records` 紀錄（含 `entry_price`、`exit_price`、`shares`、`sell_shares`、`retain_shares`、`gross_gain`、`buy_fee`、`sell_fee`、`total_fee`、`net_gain`、`fee_drag_pct`、`filled_at`、`settled_at`、`note`），供單標的歷史查詢與跨標的投資組合統計使用。
 
 ---
 
@@ -178,7 +206,8 @@
 - **全 `async` Protocol（`backend/app/brokers/base.py`）**：定義 `BrokerAdapter`（含 `health_check`、`preview_orders`、`queue_orders`、`mark_pending_review`、`submit_orders`、`list_orders`、`get_order`、`cancel_order`、`reject_order`、`simulate_fill`、`simulate_cancel`），便於 Milestone 4 無痛接入 `ib_async`。
 - **對齊 VAG Grid 父子單模型（`orders` 資料表）**：
   - 支援父子單關聯（`order_group_id`、`parent_order_id`，批次建立時可透過 `client_ref` / `parent_client_ref` 自動綁定共享群組）、5 種掛單來源（`initial_base`、`future_grid_buy`、`holding_take_profit`、`reverse_buy`、`reverse_sell`）與對應 `source_lot_id` / `grid_level`。
-  - 支援 4 種單別（`LMT`、`STP_LMT`、`TRAIL`、`TRAIL_LMT`）與 `trigger_price`、`stop_price`（對齊 `buy_max_price`）、`limit_price`（對齊 `buy_stop_limit_price`）、`trail_pct`、`outside_rth`（預設 `true`），所有價金與比率維持 `Decimal` 與 PostgreSQL `NUMERIC`。
+  - 支援 4 種單別（`LMT`、`STP_LMT`、`TRAIL`、`TRAIL_LMT`）與 `trigger_price`、`stop_price`（對齊 `buy_max_price`）、`limit_price`（對齊 `buy_stop_limit_price`）、`trail_pct`、`outside_rth`（預設 `true`）、`estimated_fee` 與 `actual_fee`，所有價金與比率維持 `Decimal` 與 PostgreSQL `NUMERIC`。
+  - **委託手續費估算與實填**：`preview_orders` 與 `queue_orders` 若未顯式傳入 `estimated_fee`，會自動載入該標的儲存之費率範本以 `reference_price` 估算（`preview_orders` 同步回傳加總 `total_estimated_fee`）；`simulate_fill` 支援選填 `actual_fee`（未提供時優先沿用 `estimated_fee`，其次依該標的費率重算，直接銜接未來 Milestone 4 IBKR 真實回報手續費）。
 - **Human-in-the-Loop 狀態機與冪等防重送**：
   - 狀態轉換：`draft` → `pending_review` → `submitted` → `filled` / `cancelled` / `rejected`（`draft` 與 `pending_review` 亦可直接 `cancel` 或 `reject`）；非法轉換回 `409 INVALID_ORDER_STATE`。
   - 送單須附 `idempotency_key`，透過 `order_submissions` 複合主鍵 `(session_id, idempotency_key)` 與 `SELECT ... FOR UPDATE` 確保原子防重複送單：相同訂單集合重送回傳 `idempotent_replay = true` 與原結果，不同訂單集合誤用同 key 回 `409 IDEMPOTENCY_CONFLICT`。
@@ -194,25 +223,27 @@
 | `GET` | `/api/v1/meta` | 回傳執行模式 `app_mode`（`demo \| self_hosted`）、`broker` 與 `demo_reset_enabled` |
 | `POST` | `/api/v1/demo/reset` | `demo` 模式專用：清空當前訪客持股與訂單並重建 5 檔範例資料 |
 | `GET` | `/api/v1/market/{symbol}?cache_only=false` | 取得最新已收盤交易日、收盤價、`atr_14_pct`、`atr_50_pct`、`cache_hit`、`warnings`（`cache_only=true` 僅查全域快取，未命中回 `null`；`demo` 模式正常查詢支援快照降級） |
-| `POST` | `/api/v1/calculator/compute` | 無狀態試算（不寫庫），回傳 `params_summary`、`dashboard`、`holdings`、`future_grid` |
+| `POST` | `/api/v1/calculator/compute` | 無狀態試算（不寫庫），回傳 `fee_schedule`、`params_summary`、`dashboard`（含方案 A 現金流與手續費統計）、`holdings`、`future_grid` |
 | `GET` | `/api/v1/holdings` | 列出當前 Session 所有已儲存股票代號（依字母排序） |
-| `GET` | `/api/v1/holdings/{symbol}` | 取得單一代號的策略參數、ATR 設定與持股列表 |
-| `PUT` | `/api/v1/holdings/{symbol}` | 建立或更新策略參數（`realized_profit`、`base_profit_pool`、配對的 `atr_14_pct`/`atr_50_pct`、`atr_source`、`atr_date` 更新時省略則保留既有值；無任何 lot 時依 `initial_base_shares` 自動建立 `base` lot，已有 lot 時不異動既有 lot） |
-| `DELETE` | `/api/v1/holdings/{symbol}` | 刪除該代號所有設定與持股 |
-| `POST` | `/api/v1/holdings/{symbol}/lots` | 新增單筆持股（已有 `base` lot 再新增回 `409 BASE_LOT_EXISTS`） |
-| `PUT` | `/api/v1/holdings/{symbol}/lots/{lot_id}` | 修改單筆持股（改為 `base` 且已有其他 `base` lot 回 `409 BASE_LOT_EXISTS`） |
+| `GET` | `/api/v1/holdings/{symbol}` | 取得單一代號的策略參數、費率設定、手續費彙總、ATR 設定與持股列表 |
+| `GET` | `/api/v1/holdings/{symbol}/settlements` | 取得單一代號之手續費／毛淨利彙總與歷史停利結算明細（依結算時間新到舊排序） |
+| `GET` | `/api/v1/settlements/summary?recent_limit=50` | 取得當前 Session 跨標的投資組合手續費與毛／淨獲利總覽（含各標的明細與最近 `1–200` 筆結算紀錄） |
+| `PUT` | `/api/v1/holdings/{symbol}` | 建立或更新策略參數與費率（`realized_profit`、`realized_fees`、`base_profit_pool`、費率欄位與配對的 `atr_14_pct`/`atr_50_pct`、`atr_source`、`atr_date` 更新時省略則保留既有值；無任何 lot 時依 `initial_base_shares` 自動建立含預估 `buy_fee` 之 `base` lot，已有 lot 時不異動既有 lot） |
+| `DELETE` | `/api/v1/holdings/{symbol}` | 刪除該代號所有設定、持股與關聯結算紀錄 |
+| `POST` | `/api/v1/holdings/{symbol}/lots` | 新增單筆持股（含選填 `buy_fee`，已有 `base` lot 再新增回 `409 BASE_LOT_EXISTS`） |
+| `PUT` | `/api/v1/holdings/{symbol}/lots/{lot_id}` | 修改單筆持股（含 `buy_fee`，改為 `base` 且已有其他 `base` lot 回 `409 BASE_LOT_EXISTS`） |
 | `DELETE` | `/api/v1/holdings/{symbol}/lots/{lot_id}` | 刪除單筆持股 |
-| `POST` | `/api/v1/holdings/{symbol}/lots/{lot_id}/settle` | 執行 `grid` lot 停利結算、更新已實現獲利與底倉獲利池、併入留股並刪除已結算 lot |
+| `POST` | `/api/v1/holdings/{symbol}/lots/{lot_id}/settle` | 執行 `grid` lot 停利結算（支援自動估算或覆寫 `exit_fee`）、依淨利撥入底倉獲利池、原子寫入 `settlement_records`、併入留股並刪除已結算 lot |
 | `GET` | `/api/v1/orders/broker/health` | 查詢當前 `BrokerAdapter` 連線與模式狀態 |
-| `POST` | `/api/v1/orders/preview` | 預檢候選下單清單（含父子單關聯、價位驗證、預估金額與警示，不寫庫） |
-| `POST` | `/api/v1/orders/queue` | 建立待審訂單佇列（`draft` 或 `pending_review`，支援父子單批次綁定） |
+| `POST` | `/api/v1/orders/preview` | 預檢候選下單清單（含父子單關聯、價位驗證、預估金額、`estimated_fee`、`total_estimated_fee` 與警示，不寫庫） |
+| `POST` | `/api/v1/orders/queue` | 建立待審訂單佇列（`draft` 或 `pending_review`，支援父子單批次綁定與預估手續費） |
 | `POST` | `/api/v1/orders/review` | 將 `draft` 訂單移入 `pending_review` 待審清單 |
 | `POST` | `/api/v1/orders/submit` | 人工確認送單（帶 `idempotency_key` 防重送，`pending_review` → `submitted`） |
 | `GET` | `/api/v1/orders` | 查詢當前 Session 訂單列表（支援 `symbol`、`status`、`order_group_id` 篩選） |
-| `GET` | `/api/v1/orders/{order_id}` | 查詢單筆訂單明細與稽核時間戳 |
+| `GET` | `/api/v1/orders/{order_id}` | 查詢單筆訂單明細、手續費與稽核時間戳 |
 | `POST` | `/api/v1/orders/{order_id}/cancel` | 撤銷訂單（`draft` / `pending_review` / `submitted` → `cancelled`） |
 | `POST` | `/api/v1/orders/{order_id}/reject` | 人工退回或拒單並記錄 `rejection_reason` |
-| `POST` | `/api/v1/orders/{order_id}/simulate-fill` | `demo` 模式專用：模擬已送出訂單成交（`submitted` → `filled`） |
+| `POST` | `/api/v1/orders/{order_id}/simulate-fill` | `demo` 模式專用：模擬已送出訂單成交（支援選填 `actual_fee`，`submitted` → `filled`） |
 | `POST` | `/api/v1/orders/{order_id}/simulate-cancel` | `demo` 模式專用：模擬已送出訂單撤單（`submitted` → `cancelled`） |
 
 ---
@@ -227,7 +258,7 @@
   - `uv run alembic upgrade head` → `alembic downgrade base` → `alembic upgrade head` → `alembic check`
   - `uv run pytest --cov=app -v`（PostgreSQL 實測 + 行情全 mock 不連網，branch coverage 門檻 `≥ 85%`）
   - `uv run pip-audit --strict`
-- **測試範圍**：涵蓋黃金案例（`GC-01～04`、`GC-05A/B/C/G`、`GC-06`）、`API_Guards`（`GC-05D～N`）、Wilder ATR（`ATR_A_Basic`、`ATR_B_60bars`）、XNYS 日曆（盤後結束 20:00 ET / 提前收盤 17:00 ET 切點與台灣維護作業視窗）、PostgreSQL `NUMERIC` 精度／約束／交易原子性、Demo Session 隔離／TTL 清理／重置、行情快取與 `DEMO_SNAPSHOT_FALLBACK` 降級保底、Holdings CRUD 與結算，以及 `BrokerAdapter` / `MockBrokerAdapter` 父子單狀態機與冪等送單。
+- **測試範圍**：涵蓋黃金案例（`GC-01～04`、`GC-05A/B/C/G`、`GC-06`）、`API_Guards`（`GC-05D～N`）、Wilder ATR（`ATR_A_Basic`、`ATR_B_60bars`）、XNYS 日曆（盤後結束 20:00 ET / 提前收盤 17:00 ET 切點與台灣維護作業視窗）、手續費預估與方案 A 嚴格現金流（`test_fees.py`）、不可變結算帳本與跨標的／訂單手續費追蹤（`test_settlements_and_order_fees.py`）、PostgreSQL `NUMERIC` 精度／約束／Alembic 遷移（含 `0003_add_fees_and_settlements`）／交易原子性、Demo Session 隔離／TTL 清理／重置、行情快取與 `DEMO_SNAPSHOT_FALLBACK` 降級保底、Holdings CRUD 與結算，以及 `BrokerAdapter` / `MockBrokerAdapter` 父子單狀態機與冪等送單。
 
 ---
 
@@ -276,3 +307,10 @@
     1. 將 `trail_buffer_atr_mult` 預設值由 `0.1` 調高為 `0.15`（連同買賣追蹤緩衝、`buy_max_price` 與保守期望中值一併對齊）。
     2. 新增獨立可調參數 `stop_limit_slippage_atr_mult`（預設 `0.05`，驗證條件 `≥ 0`，同步新增 PostgreSQL `holdings.stop_limit_slippage_atr_mult` 欄位與 Alembic migration `0002_add_stop_limit_slippage`）。
     3. 買入端止損限價公式改為 `buy_stop_limit_price = round_price(buy_max_price × (1 + stop_limit_slippage_atr_mult × atr_14_pct))`，並於 `params_summary` 輸出衍生比例 `stop_limit_slippage_pct`。
+- **2026-12-17（PR #47–#49）新增手續費預估、方案 A 嚴格現金流、結算帳本與訂單手續費追蹤**：
+  - **背景**：小額或高頻網格在固定低消（如 IBKR Fixed `$1.00` 或台股複委託 `$15.00`）下，手續費可能大幅侵蝕單層網格獲利；且若不從有效預算與底倉獲利池扣除手續費，滿倉時剩餘現金會與券商帳戶失準並高估可留股數。
+  - **決定**：
+    1. **統一手續費引擎（`backend/app/core/fees.py`）**：內建 `zero`、`ibkr_tiered`、`ibkr_fixed`、`percentage`、`custom` 5 種範本（美股賣出監管費合併估算），API 省略時預設 `zero` 以維持 100% 向後相容；定義侵蝕率 `fee_drag_pct = total_fee / gross_profit` 與 `5%`／`15%` 門檻及非阻斷警示 `HIGH_FEE_DRAG`。
+    2. **方案 A 嚴格真實現金流**：保留 `budget`（原始本金）與 `realized_profit`（累計已實現毛利 `≥ 0`）不變，新增 `realized_fees` 與 `holding_lots.buy_fee`，使 `effective_budget = budget + realized_profit − (realized_fees + open_buy_fees)`、`remaining_cash` 精準對齊券商真實餘額；未來網格排程納入預估買入費，停利結算與試算皆以淨利 `max(0, net_gain) × base_ratio` 撥入 `base_profit_pool`。
+    3. **不可變結算帳本與跨標的統計（Alembic `0003_add_fees_and_settlements`）**：新增 `settlement_records` 資料表（含 `session_id` 隔離、Demo 種子資料與過期／重置清理），提供 `GET /api/v1/holdings/{symbol}/settlements` 與 `GET /api/v1/settlements/summary` 端點支援逐筆回查與跨標的侵蝕率報表。
+    4. **訂單佇列連動**：`orders` 資料表新增 `estimated_fee` 與 `actual_fee`，預檢／佇列自動依標的費率估算，模擬成交支援覆寫實填手續費，提前對齊 Milestone 4 `IBKRBrokerAdapter` 真實成交佣金回填。

@@ -20,19 +20,19 @@ deploy/
 Dockerfile               # Multi-stage 單容器映像（Node 22 編譯前端 + Python 3.12 執行 FastAPI）
 .dockerignore            # Docker build context 排除清單
 backend/
-├── alembic/             # Alembic 資料庫版本化遷移（0001_initial_schema.py、0002_add_stop_limit_slippage.py）
+├── alembic/             # Alembic 資料庫版本化遷移（0001～0003，含手續費與結算帳本）
 ├── app/
-│   ├── core/            # 純函式策略核心（Decimal prec=40、XNYS 日曆、Wilder ATR、VAG Grid 與結算運算）
-│   ├── db/              # SQLAlchemy 2.0 Typed ORM（PostgreSQL NUMERIC）與連線池
+│   ├── core/            # 純函式策略核心（Decimal prec=40、XNYS 日曆、Wilder ATR、手續費估算、VAG Grid 與結算運算）
+│   ├── db/              # SQLAlchemy 2.0 Typed ORM（PostgreSQL NUMERIC，含 settlement_records）與連線池
 │   ├── providers/       # 行情介面、yfinance 抓取器與 Demo 歷史 OHLC 降級快照
-│   ├── storage/         # PostgreSQL 持股、全域 ATR 快取與 Demo Session 隔離／TTL 清理
-│   ├── brokers/         # 全 async BrokerAdapter Protocol 與 MockBrokerAdapter（父子單與冪等送單）
+│   ├── storage/         # PostgreSQL 持股與結算帳本、全域 ATR 快取與 Demo Session 隔離／TTL 清理
+│   ├── brokers/         # 全 async BrokerAdapter Protocol 與 MockBrokerAdapter（父子單、預估／實填手續費與冪等送單）
 │   ├── schemas/         # FastAPI Pydantic 請求/回應模型（Decimal 一律字串輸出）
-│   ├── routers/         # /api/v1/meta、/demo/reset、/market、/calculator、/holdings、/orders
+│   ├── routers/         # /api/v1/meta、/demo/reset、/market、/calculator、/holdings、/settlements、/orders
 │   ├── config.py        # pydantic-settings 環境設定（ENV、APP_MODE、DATABASE_URL、STATIC_DIR 等）
 │   ├── dependencies.py  # FastAPI Request-scoped 依賴注入（session_id 隔離）
 │   └── main.py          # FastAPI 應用工廠、lifespan、CORS、靜態 SPA 託管與統一錯誤處理
-├── tests/               # pytest 測試（PostgreSQL 實測 + 行情全 mock，涵蓋黃金案例、API 守衛與 SPA 託管）
+├── tests/               # pytest 測試（PostgreSQL 實測 + 行情全 mock，涵蓋黃金案例、手續費與結算帳本、API 守衛與 SPA 託管）
 ├── entrypoint.sh        # 容器啟動腳本（alembic upgrade head + exec uvicorn PID 1）
 ├── .python-version      # 鎖定 Python 版本（3.12）
 ├── pyproject.toml       # 專案依賴、dev 依賴與 pytest 設定（單一真相來源）
@@ -44,7 +44,7 @@ frontend/
 │   ├── context/         # AppContext（模式徽章、Demo Session 重置、標的與待審徽章狀態）
 │   ├── pages/           # 三大核心畫面：CalculatorPage、HoldingsPage、OrdersPage
 │   ├── types/           # 嚴格對齊 docs/backend-spec.md 之 snake_case API 型別契約
-│   └── utils/           # Decimal 格式化、表單精度轉換、停利結算即時預覽與父子單映射純函式
+│   └── utils/           # Decimal 格式化、手續費估算與侵蝕率分級、表單精度轉換、停利結算即時預覽與父子單映射純函式
 ├── vite.config.ts       # Vite 設定與 /api、/health 同源開發代理（轉發至 127.0.0.1:8000）
 ├── tsconfig.json        # TypeScript strict mode 設定
 └── package.json         # React 19 + Vite + Tailwind CSS + Recharts + Vitest 依賴與指令
@@ -187,23 +187,25 @@ docker run -d --name quant-zifang-local `
 | `GET` | `/api/v1/meta` | 取得目前執行模式（`demo \| self_hosted`）與券商狀態 |
 | `POST` | `/api/v1/demo/reset` | `demo` 模式專用：一鍵重置當前訪客範例持股與訂單 |
 | `GET` | `/api/v1/market/{symbol}?cache_only=false` | 取得最新已收盤交易日收盤價、ATR14%、ATR50% 與快取／降級狀態（`cache_only=true` 僅查共享快取，未命中回傳 `null`） |
-| `POST` | `/api/v1/calculator/compute` | 無狀態試算策略參數、儀表板、既有持股子母單與未來網格表 |
+| `POST` | `/api/v1/calculator/compute` | 無狀態試算策略參數、手續費侵蝕率、儀表板（方案 A 現金流）、既有持股子母單與未來網格表 |
 | `GET` | `/api/v1/holdings` | 列出當前 Session 所有已儲存的股票代號 |
-| `GET` | `/api/v1/holdings/{symbol}` | 取得單一代號的策略參數與持股明細 |
-| `PUT` | `/api/v1/holdings/{symbol}` | 建立或更新策略參數（無持股時依 `initial_base_shares` 自動建立底倉） |
-| `DELETE` | `/api/v1/holdings/{symbol}` | 刪除該代號所有設定與持股 |
-| `POST` | `/api/v1/holdings/{symbol}/lots` | 新增單筆持股（重複 `base` 回 `409 BASE_LOT_EXISTS`） |
-| `PUT` | `/api/v1/holdings/{symbol}/lots/{lot_id}` | 修改單筆持股 |
+| `GET` | `/api/v1/holdings/{symbol}` | 取得單一代號的策略參數、費率設定、手續費彙總與持股明細 |
+| `GET` | `/api/v1/holdings/{symbol}/settlements` | 取得單一代號之歷史停利結算明細與手續費侵蝕率統計 |
+| `GET` | `/api/v1/settlements/summary` | 取得跨標的投資組合總毛利、總手續費、淨獲利與整體侵蝕率總覽 |
+| `PUT` | `/api/v1/holdings/{symbol}` | 建立或更新策略參數與費率（無持股時依 `initial_base_shares` 自動建立含預估 `buy_fee` 底倉） |
+| `DELETE` | `/api/v1/holdings/{symbol}` | 刪除該代號所有設定、持股與關聯結算紀錄 |
+| `POST` | `/api/v1/holdings/{symbol}/lots` | 新增單筆持股（含 `buy_fee`，重複 `base` 回 `409 BASE_LOT_EXISTS`） |
+| `PUT` | `/api/v1/holdings/{symbol}/lots/{lot_id}` | 修改單筆持股（含 `buy_fee`） |
 | `DELETE` | `/api/v1/holdings/{symbol}/lots/{lot_id}` | 刪除單筆持股 |
-| `POST` | `/api/v1/holdings/{symbol}/lots/{lot_id}/settle` | 停利結算 `grid` lot、滾動已實現獲利與少賣留股併入底倉 |
+| `POST` | `/api/v1/holdings/{symbol}/lots/{lot_id}/settle` | 停利結算 `grid` lot（自動估算或覆寫 `exit_fee`）、寫入 `settlement_records`、依淨利少賣留股併入底倉 |
 | `GET` | `/api/v1/orders/broker/health` | 查詢券商適配器健康與模式狀態 |
-| `POST` | `/api/v1/orders/preview` | 預檢候選委託清單與預估金額（不寫庫） |
-| `POST` | `/api/v1/orders/queue` | 建立待審訂單佇列（支援父子單關聯） |
+| `POST` | `/api/v1/orders/preview` | 預檢候選委託清單、預估金額與預估手續費（不寫庫） |
+| `POST` | `/api/v1/orders/queue` | 建立待審訂單佇列（支援父子單關聯與預估手續費） |
 | `POST` | `/api/v1/orders/review` | 將 `draft` 訂單移入 `pending_review` 待審清單 |
 | `POST` | `/api/v1/orders/submit` | 人工確認送單（含 `idempotency_key` 防重複送單） |
 | `GET` | `/api/v1/orders` | 查詢當前 Session 訂單列表（可篩選 `symbol`、`status`、`order_group_id`） |
-| `GET` | `/api/v1/orders/{order_id}` | 查詢單筆訂單明細與審計時間戳 |
+| `GET` | `/api/v1/orders/{order_id}` | 查詢單筆訂單明細、手續費與審計時間戳 |
 | `POST` | `/api/v1/orders/{order_id}/cancel` | 撤銷訂單 |
 | `POST` | `/api/v1/orders/{order_id}/reject` | 人工退回或拒單 |
-| `POST` | `/api/v1/orders/{order_id}/simulate-fill` | `demo` 模式專用：模擬訂單成交 |
+| `POST` | `/api/v1/orders/{order_id}/simulate-fill` | `demo` 模式專用：模擬訂單成交（支援覆寫 `actual_fee`） |
 | `POST` | `/api/v1/orders/{order_id}/simulate-cancel` | `demo` 模式專用：模擬已送出訂單撤單 |
