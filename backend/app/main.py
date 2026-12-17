@@ -28,7 +28,7 @@ from app.providers.yfinance_provider import (
     YFinanceFetcher,
     ensure_ascii_ca_bundle,
 )
-from app.routers import calculator, demo, holdings, market, orders
+from app.routers import calculator, demo, holdings, market, orders, settlements
 from app.storage.atr_cache_store import SqlAlchemyAtrCacheStore
 from app.storage.demo_session import SqlAlchemyDemoSessionManager
 
@@ -272,6 +272,7 @@ def create_app(
     application.include_router(market.router, prefix="/api/v1")
     application.include_router(calculator.router, prefix="/api/v1")
     application.include_router(holdings.router, prefix="/api/v1")
+    application.include_router(settlements.router, prefix="/api/v1")
     application.include_router(orders.router, prefix="/api/v1")
 
     spa_static_enabled = _mount_spa_static(application, resolved_settings.static_dir)

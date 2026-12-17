@@ -38,8 +38,9 @@ from app.core.errors import (
     QuotaExceededError,
     ValidationError,
 )
+from app.core.fees import FeePreset, FeeSchedule, estimate_order_fee, validate_fee_amount
 from app.core.strategy import validate_symbol
-from app.db.models import OrderModel, OrderSubmissionModel
+from app.db.models import HoldingModel, OrderModel, OrderSubmissionModel
 from app.providers.base import Clock, SystemClock
 from app.storage.holdings_store import DEFAULT_SESSION_ID
 
@@ -65,9 +66,11 @@ def _row_to_stored_order(row: OrderModel) -> StoredOrder:
         trail_pct=row.trail_pct,
         outside_rth=row.outside_rth,
         estimated_notional=row.estimated_notional,
+        estimated_fee=row.estimated_fee,
         status=cast(OrderStatus, row.status),
         filled_price=row.filled_price,
         filled_shares=row.filled_shares,
+        actual_fee=row.actual_fee,
         rejection_reason=row.rejection_reason,
         created_at=row.created_at,
         reviewed_at=row.reviewed_at,
@@ -136,8 +139,52 @@ class MockBrokerAdapter:
             message="MockBrokerAdapter 已就緒（模擬券商，不會送出真實委託）",
         )
 
-    async def preview_orders(self, drafts: Sequence[OrderDraft]) -> list[OrderPreview]:
-        normalized = validate_draft_batch(drafts)
+    def _load_fee_schedules_by_symbol(
+        self, db: Session, symbols: set[str]
+    ) -> dict[str, FeeSchedule]:
+        if not symbols:
+            return {}
+        rows = db.scalars(
+            select(HoldingModel).where(
+                HoldingModel.session_id == self._session_id,
+                HoldingModel.symbol.in_(symbols),
+            )
+        ).all()
+        return {
+            row.symbol: FeeSchedule(
+                preset=cast(FeePreset, row.fee_preset),
+                per_share=row.fee_per_share,
+                rate_pct=row.fee_rate_pct,
+                min_fee=row.fee_min,
+                max_pct=row.fee_max_pct,
+            )
+            for row in rows
+        }
+
+    def _resolve_draft_estimated_fee(
+        self,
+        item: NormalizedOrderDraft,
+        schedules_by_symbol: dict[str, FeeSchedule],
+    ) -> Decimal:
+        if item.estimated_fee is not None:
+            return item.estimated_fee
+        schedule = schedules_by_symbol.get(item.symbol)
+        if schedule is None:
+            return Decimal("0.00")
+        return estimate_order_fee(
+            shares=item.shares,
+            price=item.reference_price,
+            schedule=schedule,
+        )
+
+    def _preview_orders_sync(self, normalized: list[NormalizedOrderDraft]) -> list[OrderPreview]:
+        symbols_needing_schedule = {
+            item.symbol for item in normalized if item.estimated_fee is None
+        }
+        schedules: dict[str, FeeSchedule] = {}
+        if symbols_needing_schedule:
+            with self._session_factory() as db:
+                schedules = self._load_fee_schedules_by_symbol(db, symbols_needing_schedule)
         return [
             OrderPreview(
                 symbol=item.symbol,
@@ -155,9 +202,14 @@ class MockBrokerAdapter:
                 reference_price=item.reference_price,
                 estimated_notional=item.estimated_notional,
                 warnings=item.warnings,
+                estimated_fee=self._resolve_draft_estimated_fee(item, schedules),
             )
             for item in normalized
         ]
+
+    async def preview_orders(self, drafts: Sequence[OrderDraft]) -> list[OrderPreview]:
+        normalized = validate_draft_batch(drafts)
+        return await asyncio.to_thread(self._preview_orders_sync, normalized)
 
     def _queue_orders_sync(
         self,
@@ -231,6 +283,10 @@ class MockBrokerAdapter:
             assigned_ids: dict[int, str] = {i: str(uuid.uuid4()) for i in range(len(normalized))}
             assigned_groups: dict[int, str | None] = {}
             rows_by_index: dict[int, OrderModel] = {}
+            symbols_needing_schedule = {
+                item.symbol for item in normalized if item.estimated_fee is None
+            }
+            schedules_by_symbol = self._load_fee_schedules_by_symbol(db, symbols_needing_schedule)
 
             for idx in ordered_indices:
                 item = normalized[idx]
@@ -284,9 +340,11 @@ class MockBrokerAdapter:
                     trail_pct=item.trail_pct,
                     outside_rth=item.outside_rth,
                     estimated_notional=item.estimated_notional,
+                    estimated_fee=self._resolve_draft_estimated_fee(item, schedules_by_symbol),
                     status=initial_status,
                     filled_price=None,
                     filled_shares=None,
+                    actual_fee=None,
                     rejection_reason=None,
                     created_at=now,
                     reviewed_at=None,
@@ -583,9 +641,13 @@ class MockBrokerAdapter:
         order_id: str,
         filled_price: Decimal | None,
         filled_shares: int | None,
+        actual_fee: Decimal | None,
     ) -> StoredOrder:
         if filled_price is not None and (not filled_price.is_finite() or filled_price <= ZERO):
             raise ValidationError("filled_price 必須大於 0")
+        validated_actual_fee = (
+            validate_fee_amount(actual_fee, "actual_fee") if actual_fee is not None else None
+        )
         now = self._clock.now()
         with self._session_factory() as db:
             row = db.scalar(
@@ -615,9 +677,26 @@ class MockBrokerAdapter:
             effective_price = (
                 round_price(filled_price) if filled_price is not None else _default_fill_price(row)
             )
+            if validated_actual_fee is not None:
+                resolved_actual_fee = validated_actual_fee
+            elif row.estimated_fee is not None:
+                resolved_actual_fee = row.estimated_fee
+            else:
+                schedules = self._load_fee_schedules_by_symbol(db, {row.symbol})
+                schedule = schedules.get(row.symbol)
+                resolved_actual_fee = (
+                    estimate_order_fee(
+                        shares=effective_shares,
+                        price=effective_price,
+                        schedule=schedule,
+                    )
+                    if schedule is not None
+                    else Decimal("0.00")
+                )
             row.status = "filled"
             row.filled_price = effective_price
             row.filled_shares = effective_shares
+            row.actual_fee = resolved_actual_fee
             row.filled_at = now
             row.updated_at = now
             db.commit()
@@ -629,7 +708,8 @@ class MockBrokerAdapter:
         *,
         filled_price: Decimal | None = None,
         filled_shares: int | None = None,
+        actual_fee: Decimal | None = None,
     ) -> StoredOrder:
         return await asyncio.to_thread(
-            self._simulate_fill_sync, order_id, filled_price, filled_shares
+            self._simulate_fill_sync, order_id, filled_price, filled_shares, actual_fee
         )

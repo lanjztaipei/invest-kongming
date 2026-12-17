@@ -437,13 +437,22 @@ def test_gc05m_and_gc05n_settle(make_client) -> None:
     )
     assert r_n.status_code == 200
     body_n = r_n.json()
+    assert body_n["settlement"]["settlement_id"]
     assert body_n["settlement"] == {
+        "settlement_id": body_n["settlement"]["settlement_id"],
         "lot_id": lot2_id,
         "exit_price": "98.43",
         "realized_gain": "48.25",
+        "gross_gain": "48.25",
+        "buy_fee": "0.00",
+        "sell_fee": "0.00",
+        "total_fee": "0.00",
+        "net_gain": "48.25",
+        "fee_drag_pct": "0.000000",
         "retain_shares": 1,
         "sell_shares": 24,
         "realized_profit": "548.25",
+        "realized_fees": "0.00",
         "base_profit_pool": "6.04",
     }
     holding = body_n["holding"]

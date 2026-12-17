@@ -59,7 +59,19 @@ class HoldingModel(Base):
         CheckConstraint("initial_price > 0", name="initial_price_positive"),
         CheckConstraint("base_ratio > 0 AND base_ratio <= 1", name="base_ratio_range"),
         CheckConstraint("realized_profit >= 0", name="realized_profit_non_negative"),
+        CheckConstraint("realized_fees >= 0", name="realized_fees_non_negative"),
         CheckConstraint("base_profit_pool >= 0", name="base_profit_pool_non_negative"),
+        CheckConstraint(
+            "fee_preset IN ('zero', 'ibkr_tiered', 'ibkr_fixed', 'percentage', 'custom')",
+            name="fee_preset_valid",
+        ),
+        CheckConstraint("fee_per_share >= 0", name="fee_per_share_non_negative"),
+        CheckConstraint("fee_rate_pct >= 0 AND fee_rate_pct < 1", name="fee_rate_pct_range"),
+        CheckConstraint("fee_min >= 0", name="fee_min_non_negative"),
+        CheckConstraint(
+            "fee_max_pct IS NULL OR (fee_max_pct > 0 AND fee_max_pct <= 1)",
+            name="fee_max_pct_range",
+        ),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
@@ -76,9 +88,21 @@ class HoldingModel(Base):
     realized_profit: Mapped[Decimal] = mapped_column(
         PRICE_NUMERIC, nullable=False, default=Decimal("0.00")
     )
+    realized_fees: Mapped[Decimal] = mapped_column(
+        PRICE_NUMERIC, nullable=False, default=Decimal("0.00")
+    )
     base_profit_pool: Mapped[Decimal] = mapped_column(
         PRICE_NUMERIC, nullable=False, default=Decimal("0.00")
     )
+    fee_preset: Mapped[str] = mapped_column(String(16), nullable=False, default="zero")
+    fee_per_share: Mapped[Decimal] = mapped_column(
+        EXACT_DECIMAL, nullable=False, default=Decimal("0")
+    )
+    fee_rate_pct: Mapped[Decimal] = mapped_column(
+        RATIO_NUMERIC, nullable=False, default=Decimal("0.000000")
+    )
+    fee_min: Mapped[Decimal] = mapped_column(PRICE_NUMERIC, nullable=False, default=Decimal("0.00"))
+    fee_max_pct: Mapped[Decimal | None] = mapped_column(RATIO_NUMERIC, nullable=True, default=None)
     atr_14_pct: Mapped[Decimal | None] = mapped_column(RATIO_NUMERIC, nullable=True)
     atr_50_pct: Mapped[Decimal | None] = mapped_column(RATIO_NUMERIC, nullable=True)
     atr_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
@@ -95,6 +119,11 @@ class HoldingModel(Base):
         cascade="all, delete-orphan",
         order_by="HoldingLotModel.sort_order",
     )
+    settlements: Mapped[list[SettlementRecordModel]] = relationship(
+        back_populates="holding",
+        cascade="all, delete-orphan",
+        order_by="SettlementRecordModel.settled_at.desc()",
+    )
 
 
 class HoldingLotModel(Base):
@@ -105,6 +134,7 @@ class HoldingLotModel(Base):
         CheckConstraint("type IN ('base', 'grid')", name="lot_type_valid"),
         CheckConstraint("price > 0", name="lot_price_positive"),
         CheckConstraint("shares >= 1", name="lot_shares_positive"),
+        CheckConstraint("buy_fee >= 0", name="buy_fee_non_negative"),
         Index(
             "uq_holding_lots_one_base_per_holding",
             "holding_id",
@@ -124,6 +154,7 @@ class HoldingLotModel(Base):
     type: Mapped[str] = mapped_column(String(8), nullable=False)
     price: Mapped[Decimal] = mapped_column(PRICE_NUMERIC, nullable=False)
     shares: Mapped[int] = mapped_column(Integer, nullable=False)
+    buy_fee: Mapped[Decimal] = mapped_column(PRICE_NUMERIC, nullable=False, default=Decimal("0.00"))
     filled_at: Mapped[str | None] = mapped_column(String(32), nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -135,6 +166,64 @@ class HoldingLotModel(Base):
     )
 
     holding: Mapped[HoldingModel] = relationship(back_populates="lots")
+
+
+class SettlementRecordModel(Base):
+    """Immutable per-settlement ledger recording gross/net profit and fees."""
+
+    __tablename__ = "settlement_records"
+    __table_args__ = (
+        CheckConstraint("entry_price > 0", name="entry_price_positive"),
+        CheckConstraint("exit_price > 0", name="exit_price_positive"),
+        CheckConstraint("shares >= 1", name="shares_positive"),
+        CheckConstraint(
+            "sell_shares >= 0 AND retain_shares >= 0 AND sell_shares + retain_shares = shares",
+            name="share_split_valid",
+        ),
+        CheckConstraint("buy_fee >= 0", name="buy_fee_non_negative"),
+        CheckConstraint("sell_fee >= 0", name="sell_fee_non_negative"),
+        CheckConstraint("total_fee >= 0", name="total_fee_non_negative"),
+        Index(
+            "ix_settlement_records_session_symbol_settled",
+            "session_id",
+            "symbol",
+            "settled_at",
+        ),
+        Index(
+            "ix_settlement_records_session_settled",
+            "session_id",
+            "settled_at",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    holding_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("holdings.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    symbol: Mapped[str] = mapped_column(String(16), nullable=False)
+    source_lot_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    entry_price: Mapped[Decimal] = mapped_column(PRICE_NUMERIC, nullable=False)
+    exit_price: Mapped[Decimal] = mapped_column(PRICE_NUMERIC, nullable=False)
+    shares: Mapped[int] = mapped_column(Integer, nullable=False)
+    sell_shares: Mapped[int] = mapped_column(Integer, nullable=False)
+    retain_shares: Mapped[int] = mapped_column(Integer, nullable=False)
+    gross_gain: Mapped[Decimal] = mapped_column(PRICE_NUMERIC, nullable=False)
+    buy_fee: Mapped[Decimal] = mapped_column(PRICE_NUMERIC, nullable=False)
+    sell_fee: Mapped[Decimal] = mapped_column(PRICE_NUMERIC, nullable=False)
+    total_fee: Mapped[Decimal] = mapped_column(PRICE_NUMERIC, nullable=False)
+    net_gain: Mapped[Decimal] = mapped_column(PRICE_NUMERIC, nullable=False)
+    fee_drag_pct: Mapped[Decimal | None] = mapped_column(RATIO_NUMERIC, nullable=True)
+    filled_at: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    settled_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utc_now
+    )
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    holding: Mapped[HoldingModel] = relationship(back_populates="settlements")
 
 
 class AtrCacheModel(Base):
@@ -177,6 +266,14 @@ class OrderModel(Base):
             name="order_status_valid",
         ),
         CheckConstraint("shares >= 1", name="order_shares_positive"),
+        CheckConstraint(
+            "estimated_fee IS NULL OR estimated_fee >= 0",
+            name="estimated_fee_non_negative",
+        ),
+        CheckConstraint(
+            "actual_fee IS NULL OR actual_fee >= 0",
+            name="actual_fee_non_negative",
+        ),
         Index("ix_orders_session_symbol_status", "session_id", "symbol", "status"),
         Index(
             "ix_orders_session_idempotency_key",
@@ -213,10 +310,12 @@ class OrderModel(Base):
     trail_pct: Mapped[Decimal | None] = mapped_column(RATIO_NUMERIC, nullable=True)
     outside_rth: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     estimated_notional: Mapped[Decimal | None] = mapped_column(PRICE_NUMERIC, nullable=True)
+    estimated_fee: Mapped[Decimal | None] = mapped_column(PRICE_NUMERIC, nullable=True)
 
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="pending_review")
     filled_price: Mapped[Decimal | None] = mapped_column(PRICE_NUMERIC, nullable=True)
     filled_shares: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    actual_fee: Mapped[Decimal | None] = mapped_column(PRICE_NUMERIC, nullable=True)
     rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(

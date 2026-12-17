@@ -60,6 +60,7 @@ def _to_order_draft(item: OrderDraftRequest) -> OrderDraft:
         parent_order_id=item.parent_order_id,
         client_ref=item.client_ref,
         parent_client_ref=item.parent_client_ref,
+        estimated_fee=item.estimated_fee,
     )
 
 
@@ -81,6 +82,7 @@ def _to_preview_schema(preview: OrderPreview) -> OrderPreviewItemSchema:
         outside_rth=preview.outside_rth,
         reference_price=fmt_price(preview.reference_price),
         estimated_notional=fmt_price(preview.estimated_notional),
+        estimated_fee=fmt_price(preview.estimated_fee),
         warnings=[WarningSchema(code=w.code, message=w.message) for w in preview.warnings],
     )
 
@@ -108,9 +110,11 @@ def _to_order_response(order: StoredOrder) -> OrderResponse:
         estimated_notional=(
             fmt_price(order.estimated_notional) if order.estimated_notional is not None else None
         ),
+        estimated_fee=(fmt_price(order.estimated_fee) if order.estimated_fee is not None else None),
         status=order.status,
         filled_price=fmt_price(order.filled_price) if order.filled_price is not None else None,
         filled_shares=order.filled_shares,
+        actual_fee=fmt_price(order.actual_fee) if order.actual_fee is not None else None,
         rejection_reason=order.rejection_reason,
         created_at=order.created_at.isoformat(),
         reviewed_at=_fmt_dt(order.reviewed_at),
@@ -143,9 +147,11 @@ async def preview_orders(
     drafts = [_to_order_draft(item) for item in payload.orders]
     previews = await broker.preview_orders(drafts)
     total_notional = sum((item.estimated_notional for item in previews), Decimal(ZERO))
+    total_fee = sum((item.estimated_fee for item in previews), Decimal(ZERO))
     return OrderPreviewResponse(
         previews=[_to_preview_schema(item) for item in previews],
         total_estimated_notional=fmt_price(total_notional),
+        total_estimated_fee=fmt_price(total_fee),
     )
 
 
@@ -241,6 +247,7 @@ async def simulate_fill_order(
         order_id,
         filled_price=req.filled_price,
         filled_shares=req.filled_shares,
+        actual_fee=req.actual_fee,
     )
     return _to_order_response(order)
 
