@@ -1,8 +1,13 @@
 import { Download, Loader2, X } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { fetchMarketData, getErrorMessage, upsertHolding } from "../../api";
-import type { AtrSource, HoldingResponse } from "../../types/api";
-import { pctInputToRatio, ratioToPctInput } from "../../utils/calculatorForm";
+import type { AtrSource, FeePreset, HoldingResponse } from "../../types/api";
+import {
+  feePresetPatch,
+  pctInputToRatio,
+  ratioToPctInput,
+} from "../../utils/calculatorForm";
+import { FEE_PRESET_MAP, FEE_PRESET_OPTIONS } from "../../utils/fees";
 
 export interface UpsertHoldingModalProps {
   open: boolean;
@@ -23,7 +28,13 @@ interface FormState {
   take_profit_atr_mult: string;
   max_depth_atr_mult: string;
   realized_profit: string;
+  realized_fees: string;
   base_profit_pool: string;
+  fee_preset: FeePreset;
+  fee_per_share: string;
+  fee_rate_pct_input: string;
+  fee_min: string;
+  fee_max_pct_input: string;
   atr_14_pct_input: string;
   atr_50_pct_input: string;
   atr_source: AtrSource | null;
@@ -46,7 +57,13 @@ function buildInitialState(
       take_profit_atr_mult: holding.take_profit_atr_mult,
       max_depth_atr_mult: holding.max_depth_atr_mult,
       realized_profit: holding.realized_profit,
+      realized_fees: holding.realized_fees,
       base_profit_pool: holding.base_profit_pool,
+      fee_preset: holding.fee_preset,
+      fee_per_share: holding.fee_per_share,
+      fee_rate_pct_input: ratioToPctInput(holding.fee_rate_pct, "0"),
+      fee_min: holding.fee_min,
+      fee_max_pct_input: ratioToPctInput(holding.fee_max_pct, ""),
       atr_14_pct_input: ratioToPctInput(holding.atr_14_pct, ""),
       atr_50_pct_input: ratioToPctInput(holding.atr_50_pct, ""),
       atr_source: holding.atr_source,
@@ -64,7 +81,9 @@ function buildInitialState(
     take_profit_atr_mult: "0.5",
     max_depth_atr_mult: "6",
     realized_profit: "0",
+    realized_fees: "0",
     base_profit_pool: "0",
+    ...feePresetPatch("ibkr_tiered"),
     atr_14_pct_input: "",
     atr_50_pct_input: "",
     atr_source: null,
@@ -173,6 +192,24 @@ export function UpsertHoldingModal({
       return;
     }
 
+    const feeRatePct =
+      form.fee_preset === "zero"
+        ? "0.000000"
+        : pctInputToRatio(form.fee_rate_pct_input || "0");
+    if (!feeRatePct) {
+      setError("請輸入有效的手續費比例（rate_pct）");
+      return;
+    }
+    const trimmedMaxPct = form.fee_max_pct_input.trim();
+    const feeMaxPct =
+      form.fee_preset === "zero" || trimmedMaxPct === ""
+        ? null
+        : pctInputToRatio(trimmedMaxPct);
+    if (form.fee_preset !== "zero" && trimmedMaxPct !== "" && !feeMaxPct) {
+      setError("請輸入有效的手續費上限（max_pct）");
+      return;
+    }
+
     setSubmitting(true);
     try {
       const saved = await upsertHolding(sym, {
@@ -185,7 +222,17 @@ export function UpsertHoldingModal({
         take_profit_atr_mult: form.take_profit_atr_mult.trim(),
         max_depth_atr_mult: form.max_depth_atr_mult.trim(),
         realized_profit: form.realized_profit.trim() || "0",
+        realized_fees: form.realized_fees.trim() || "0",
         base_profit_pool: form.base_profit_pool.trim() || "0",
+        fee_preset: form.fee_preset,
+        ...(form.fee_preset !== "zero"
+          ? {
+              fee_per_share: form.fee_per_share.trim() || "0",
+              fee_rate_pct: feeRatePct,
+              fee_min: form.fee_min.trim() || "0",
+              fee_max_pct: feeMaxPct,
+            }
+          : {}),
         atr_14_pct: atr14,
         atr_50_pct: atr50,
         atr_source: atr14 && atr50 ? (form.atr_source ?? "manual") : null,
@@ -457,13 +504,13 @@ export function UpsertHoldingModal({
           </div>
 
           {/* Profit Pools & Optional ATR */}
-          <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-5">
             <div>
               <label
                 htmlFor="holding-realized"
                 className="block text-xs font-medium text-slate-700"
               >
-                已實現獲利 ($)
+                累計毛利 ($)
               </label>
               <input
                 id="holding-realized"
@@ -472,6 +519,25 @@ export function UpsertHoldingModal({
                 value={form.realized_profit}
                 onChange={(e) =>
                   updateField({ realized_profit: e.target.value })
+                }
+                className="tabular-nums mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-sm text-slate-900 focus:border-sky-500 focus:bg-white focus:outline-none"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="holding-realized-fees"
+                className="block text-xs font-medium text-slate-700"
+              >
+                已結算費用 ($)
+              </label>
+              <input
+                id="holding-realized-fees"
+                type="number"
+                step="0.01"
+                min="0"
+                value={form.realized_fees}
+                onChange={(e) =>
+                  updateField({ realized_fees: e.target.value })
                 }
                 className="tabular-nums mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-sm text-slate-900 focus:border-sky-500 focus:bg-white focus:outline-none"
               />
@@ -540,6 +606,115 @@ export function UpsertHoldingModal({
                 className="tabular-nums mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-sm text-slate-900 focus:border-sky-500 focus:bg-white focus:outline-none"
               />
             </div>
+          </div>
+
+          {/* Broker Fee Schedule */}
+          <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label
+                htmlFor="holding-fee-preset"
+                className="text-xs font-semibold text-slate-800"
+              >
+                券商手續費方案（Fee Schedule）
+              </label>
+              <span className="text-[11px] text-slate-500">
+                {FEE_PRESET_MAP[form.fee_preset].description}
+              </span>
+            </div>
+            <select
+              id="holding-fee-preset"
+              value={form.fee_preset}
+              onChange={(e) =>
+                updateField(feePresetPatch(e.target.value as FeePreset))
+              }
+              className="mt-2 w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-900 focus:border-sky-500 focus:outline-none"
+            >
+              {FEE_PRESET_OPTIONS.map((opt) => (
+                <option key={opt.preset} value={opt.preset}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+
+            {form.fee_preset !== "zero" && (
+              <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div>
+                  <label
+                    htmlFor="holding-fee-per-share"
+                    className="block text-[11px] font-medium text-slate-600"
+                  >
+                    每股費用 ($)
+                  </label>
+                  <input
+                    id="holding-fee-per-share"
+                    type="number"
+                    step="any"
+                    min="0"
+                    value={form.fee_per_share}
+                    onChange={(e) =>
+                      updateField({ fee_per_share: e.target.value })
+                    }
+                    className="tabular-nums mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-sky-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="holding-fee-rate-pct"
+                    className="block text-[11px] font-medium text-slate-600"
+                  >
+                    比例費率 (%)
+                  </label>
+                  <input
+                    id="holding-fee-rate-pct"
+                    type="number"
+                    step="any"
+                    min="0"
+                    value={form.fee_rate_pct_input}
+                    onChange={(e) =>
+                      updateField({ fee_rate_pct_input: e.target.value })
+                    }
+                    className="tabular-nums mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-sky-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="holding-fee-min"
+                    className="block text-[11px] font-medium text-slate-600"
+                  >
+                    最低低消 ($)
+                  </label>
+                  <input
+                    id="holding-fee-min"
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={form.fee_min}
+                    onChange={(e) => updateField({ fee_min: e.target.value })}
+                    className="tabular-nums mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-sky-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="holding-fee-max-pct"
+                    className="block text-[11px] font-medium text-slate-600"
+                  >
+                    費率上限 (%)
+                  </label>
+                  <input
+                    id="holding-fee-max-pct"
+                    type="number"
+                    step="any"
+                    min="0"
+                    placeholder="無上限"
+                    value={form.fee_max_pct_input}
+                    onChange={(e) =>
+                      updateField({ fee_max_pct_input: e.target.value })
+                    }
+                    className="tabular-nums mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-sky-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+            )}
           </div>
 
           {error && (

@@ -1,6 +1,7 @@
 import Decimal from "decimal.js";
 import { ArrowDownLeft, CheckCircle2, Layers } from "lucide-react";
 import type { ComputedLot, StrategyMode } from "../../types/api";
+import { getFeeDragInfo } from "../../utils/fees";
 import {
   formatCurrency,
   formatPercent,
@@ -83,7 +84,7 @@ export function HoldingsOrdersTable({
                 <th className="px-3 py-3 text-right">投入成本</th>
                 <th className="px-3 py-3 text-right">停利觸發 / 追蹤</th>
                 <th className="px-3 py-3 text-right">賣出 / 留股</th>
-                <th className="px-3 py-3 text-right">預估獲利 / 結餘池</th>
+                <th className="px-3 py-3 text-right">預估淨利 / 費損 / 池餘</th>
                 <th className="px-4 py-3 text-right">
                   反向回補子單 (STP_LMT)
                 </th>
@@ -150,7 +151,12 @@ export function HoldingsOrdersTable({
                     </td>
 
                     <td className="tabular-nums px-3 py-3 text-right font-mono text-slate-700">
-                      {formatCurrency(cost)}
+                      <div>{formatCurrency(cost)}</div>
+                      {new Decimal(lot.buy_fee).gt(0) && (
+                        <div className="mt-0.5 text-[10px] text-slate-400">
+                          買費 {formatCurrency(lot.buy_fee)}
+                        </div>
+                      )}
                     </td>
 
                     <td className="px-3 py-3 text-right">
@@ -204,18 +210,52 @@ export function HoldingsOrdersTable({
                     <td className="px-3 py-3 text-right">
                       {isBase ? (
                         <span className="text-slate-400">—</span>
-                      ) : (
-                        <div className="tabular-nums font-mono">
-                          <div className="font-semibold text-emerald-700">
-                            {formatCurrency(lot.expected_profit, {
-                              signed: true,
-                            })}
+                      ) : (() => {
+                        const roundTripFee = new Decimal(lot.buy_fee).plus(
+                          lot.estimated_sell_fee ?? "0",
+                        );
+                        const hasFee = roundTripFee.gt(0);
+                        const netVal = new Decimal(
+                          lot.expected_net_profit ?? lot.expected_profit ?? "0",
+                        );
+                        const dragInfo = getFeeDragInfo(
+                          lot.fee_drag_pct,
+                          lot.expected_net_profit,
+                          roundTripFee.toFixed(2),
+                        );
+                        return (
+                          <div className="tabular-nums font-mono">
+                            <div className="flex items-center justify-end gap-1.5">
+                              <span
+                                className={`font-semibold ${
+                                  netVal.lte(0)
+                                    ? "text-rose-700"
+                                    : "text-emerald-700"
+                                }`}
+                              >
+                                {formatCurrency(
+                                  lot.expected_net_profit ?? lot.expected_profit,
+                                  { signed: true },
+                                )}
+                              </span>
+                              {hasFee && (
+                                <span
+                                  title={`毛利 ${formatCurrency(lot.expected_profit)} · 來回手續費 ${formatCurrency(roundTripFee.toFixed(2))}`}
+                                  className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${dragInfo.badgeClass}`}
+                                >
+                                  費 {dragInfo.pctText}
+                                </span>
+                              )}
+                            </div>
+                            <div className="mt-0.5 text-[11px] text-slate-500">
+                              {hasFee
+                                ? `費 -${formatCurrency(roundTripFee.toFixed(2))} · `
+                                : ""}
+                              池餘 {formatCurrency(lot.projected_base_pool)}
+                            </div>
                           </div>
-                          <div className="mt-0.5 text-[11px] text-slate-500">
-                            池餘 {formatCurrency(lot.projected_base_pool)}
-                          </div>
-                        </div>
-                      )}
+                        );
+                      })()}
                     </td>
 
                     <td className="px-4 py-3 text-right">

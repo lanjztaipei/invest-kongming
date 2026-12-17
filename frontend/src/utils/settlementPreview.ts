@@ -1,5 +1,6 @@
 import Decimal from "decimal.js";
-import type { DecimalString, LotType } from "../types/api";
+import type { DecimalString, FeeSchedule, LotType } from "../types/api";
+import { estimateOrderFee, isZeroFeeSchedule } from "./fees";
 
 const CalcDecimal = Decimal.clone({
   precision: 40,
@@ -8,6 +9,10 @@ const CalcDecimal = Decimal.clone({
 
 function roundPrice(val: Decimal): Decimal {
   return val.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+}
+
+function roundRatio(val: Decimal): Decimal {
+  return val.toDecimalPlaces(6, Decimal.ROUND_HALF_EVEN);
 }
 
 /**
@@ -25,11 +30,15 @@ export interface SettlementPreviewInput {
   lotType: LotType;
   lotPrice: DecimalString;
   lotShares: number;
+  lotBuyFee?: DecimalString;
   exitPrice: string;
   retainSharesOverride: string;
+  exitFeeOverride?: string;
   baseRatio: DecimalString;
   realizedProfit: DecimalString;
+  realizedFees?: DecimalString;
   baseProfitPool: DecimalString;
+  feeSchedule?: FeeSchedule;
   existingBaseShares: number | null;
   existingBasePrice: DecimalString | null;
 }
@@ -37,12 +46,20 @@ export interface SettlementPreviewInput {
 export interface SettlementPreviewResult {
   exitPrice: DecimalString;
   realizedGain: DecimalString;
+  grossGain: DecimalString;
+  buyFee: DecimalString;
+  sellFee: DecimalString;
+  autoEstimatedSellFee: DecimalString;
+  totalFee: DecimalString;
+  netGain: DecimalString;
+  feeDragPct: DecimalString | null;
   profitToBasePool: DecimalString;
   availableBasePool: DecimalString;
   autoRetainShares: number;
   retainShares: number;
   sellShares: number;
   newRealizedProfit: DecimalString;
+  newRealizedFees: DecimalString;
   newBaseProfitPool: DecimalString;
   newBaseShares: number | null;
   newBasePrice: DecimalString | null;
@@ -69,14 +86,18 @@ export function computeSettlementPreview(
   let lotPrice: Decimal;
   let baseRatio: Decimal;
   let realizedProfit: Decimal;
+  let realizedFees: Decimal;
   let baseProfitPool: Decimal;
+  let buyFee: Decimal;
 
   try {
     exitPrice = new CalcDecimal(trimmedExit);
     lotPrice = new CalcDecimal(input.lotPrice);
     baseRatio = new CalcDecimal(input.baseRatio);
     realizedProfit = new CalcDecimal(input.realizedProfit);
+    realizedFees = new CalcDecimal(input.realizedFees ?? "0");
     baseProfitPool = new CalcDecimal(input.baseProfitPool);
+    buyFee = roundPrice(new CalcDecimal(input.lotBuyFee ?? "0"));
   } catch {
     return { ok: false, error: "請輸入合法的數值格式" };
   }
@@ -90,43 +111,116 @@ export function computeSettlementPreview(
       error: `停利出場價必須高於買入成交價（$${lotPrice.toFixed(2)}）`,
     };
   }
+  if (!buyFee.isFinite() || buyFee.lt(0)) {
+    return { ok: false, error: "買入手續費必須大於或等於 0" };
+  }
+
+  const trimmedRetain = input.retainSharesOverride.trim();
+  let parsedRetainOverride: number | null = null;
+  if (trimmedRetain !== "") {
+    if (!/^\d+$/.test(trimmedRetain)) {
+      return { ok: false, error: "自訂留股數必須為非負整數" };
+    }
+    const parsed = Number(trimmedRetain);
+    if (!Number.isSafeInteger(parsed) || parsed > input.lotShares) {
+      return {
+        ok: false,
+        error: `自訂留股數須介於 0 與 ${input.lotShares} 之間`,
+      };
+    }
+    parsedRetainOverride = parsed;
+  }
+
+  const trimmedExitFee = (input.exitFeeOverride ?? "").trim();
+  let explicitExitFee: Decimal | null = null;
+  if (trimmedExitFee !== "") {
+    try {
+      const parsedFee = new CalcDecimal(trimmedExitFee);
+      if (!parsedFee.isFinite() || parsedFee.lt(0)) {
+        return { ok: false, error: "賣出手續費必須為大於或等於 0 的數值" };
+      }
+      explicitExitFee = roundPrice(parsedFee);
+    } catch {
+      return { ok: false, error: "賣出手續費須為合法數值" };
+    }
+  }
 
   const lotSharesDec = new CalcDecimal(input.lotShares);
-  const realizedGain = lotSharesDec.times(exitPrice.minus(lotPrice));
-  const profitToBasePool = realizedGain.times(baseRatio);
+  const grossGain = lotSharesDec.times(exitPrice.minus(lotPrice));
+  const schedule = input.feeSchedule;
+
+  // Determine sellFee (explicit override or auto-estimated mirroring backend 2-pass)
+  let sellFee: Decimal;
+  if (explicitExitFee !== null) {
+    sellFee = explicitExitFee;
+  } else if (schedule && !isZeroFeeSchedule(schedule)) {
+    if (parsedRetainOverride !== null) {
+      sellFee = new CalcDecimal(
+        estimateOrderFee(
+          input.lotShares - parsedRetainOverride,
+          exitPrice.toFixed(2),
+          schedule,
+        ),
+      );
+    } else {
+      const estFull = new CalcDecimal(
+        estimateOrderFee(input.lotShares, exitPrice.toFixed(2), schedule),
+      );
+      const prelimNet = grossGain.minus(buyFee).minus(estFull);
+      const prelimPool = baseProfitPool.plus(
+        prelimNet.gt(0) ? prelimNet.times(baseRatio) : new CalcDecimal(0),
+      );
+      const prelimRetain = Math.min(
+        input.lotShares,
+        Math.max(0, floorInt(prelimPool.div(exitPrice))),
+      );
+      sellFee = new CalcDecimal(
+        estimateOrderFee(
+          input.lotShares - prelimRetain,
+          exitPrice.toFixed(2),
+          schedule,
+        ),
+      );
+    }
+  } else {
+    sellFee = new CalcDecimal("0.00");
+  }
+
+  const totalFee = buyFee.plus(sellFee);
+  const netGain = grossGain.minus(totalFee);
+  const profitToBasePool = netGain.gt(0)
+    ? netGain.times(baseRatio)
+    : new CalcDecimal(0);
   const availableBasePool = baseProfitPool.plus(profitToBasePool);
 
   const rawMaxRetain = floorInt(availableBasePool.div(exitPrice));
   const autoRetainShares = Math.min(input.lotShares, Math.max(0, rawMaxRetain));
 
   let retainShares = autoRetainShares;
-  const trimmedRetain = input.retainSharesOverride.trim();
-  if (trimmedRetain !== "") {
-    if (!/^\d+$/.test(trimmedRetain)) {
-      return { ok: false, error: "自訂留股數必須為非負整數" };
-    }
-    const parsedRetain = Number(trimmedRetain);
-    if (!Number.isSafeInteger(parsedRetain) || parsedRetain > input.lotShares) {
-      return {
-        ok: false,
-        error: `自訂留股數須介於 0 與 ${input.lotShares} 之間`,
-      };
-    }
-    const needed = new CalcDecimal(parsedRetain).times(exitPrice);
+  if (parsedRetainOverride !== null) {
+    const needed = new CalcDecimal(parsedRetainOverride).times(exitPrice);
     if (needed.gt(availableBasePool)) {
       return {
         ok: false,
-        error: `自訂留股 ${parsedRetain} 股需 $${roundPrice(needed).toFixed(2)}，超過可用底倉獲利池 $${roundPrice(availableBasePool).toFixed(2)}（最多可留 ${autoRetainShares} 股）`,
+        error: `自訂留股 ${parsedRetainOverride} 股需 $${roundPrice(needed).toFixed(2)}，超過可用底倉獲利池 $${roundPrice(availableBasePool).toFixed(2)}（最多可留 ${autoRetainShares} 股）`,
       };
     }
-    retainShares = parsedRetain;
+    retainShares = parsedRetainOverride;
   }
 
   const sellShares = input.lotShares - retainShares;
-  const newRealizedProfit = roundPrice(realizedProfit.plus(realizedGain));
+  const autoEstimatedSellFee =
+    schedule && !isZeroFeeSchedule(schedule)
+      ? estimateOrderFee(sellShares, exitPrice.toFixed(2), schedule)
+      : "0.00";
+  const newRealizedProfit = roundPrice(realizedProfit.plus(grossGain));
+  const newRealizedFees = roundPrice(realizedFees.plus(totalFee));
   const newBaseProfitPool = roundPrice(
     availableBasePool.minus(new CalcDecimal(retainShares).times(exitPrice)),
   );
+  const feeDragPct = grossGain.gt(0)
+    ? roundRatio(totalFee.div(grossGain)).toFixed(6)
+    : null;
 
   let newBaseShares: number | null = input.existingBaseShares;
   let newBasePrice: DecimalString | null = input.existingBasePrice;
@@ -156,17 +250,26 @@ export function computeSettlementPreview(
     }
   }
 
+  const roundedGross = roundPrice(grossGain).toFixed(2);
   return {
     ok: true,
     preview: {
       exitPrice: roundPrice(exitPrice).toFixed(2),
-      realizedGain: roundPrice(realizedGain).toFixed(2),
+      realizedGain: roundedGross,
+      grossGain: roundedGross,
+      buyFee: roundPrice(buyFee).toFixed(2),
+      sellFee: roundPrice(sellFee).toFixed(2),
+      autoEstimatedSellFee,
+      totalFee: roundPrice(totalFee).toFixed(2),
+      netGain: roundPrice(netGain).toFixed(2),
+      feeDragPct,
       profitToBasePool: roundPrice(profitToBasePool).toFixed(2),
       availableBasePool: roundPrice(availableBasePool).toFixed(2),
       autoRetainShares,
       retainShares,
       sellShares,
       newRealizedProfit: newRealizedProfit.toFixed(2),
+      newRealizedFees: newRealizedFees.toFixed(2),
       newBaseProfitPool: newBaseProfitPool.toFixed(2),
       newBaseShares,
       newBasePrice,

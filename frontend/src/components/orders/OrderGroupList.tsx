@@ -272,7 +272,7 @@ export function OrderGroupList({
                           )}
                         </td>
 
-                        {/* Shares & Notional */}
+                        {/* Shares, Notional & Fee */}
                         <td className="tabular-nums px-3 py-3 text-right font-mono">
                           <div className="font-semibold text-slate-900">
                             {formatShares(order.shares)} 股
@@ -280,6 +280,20 @@ export function OrderGroupList({
                           <div className="mt-0.5 text-[11px] text-slate-500">
                             {formatCurrency(order.estimated_notional)}
                           </div>
+                          {(order.actual_fee !== null ||
+                            order.estimated_fee !== null) && (
+                            <div
+                              className={`mt-0.5 text-[10px] ${
+                                order.actual_fee !== null
+                                  ? "font-semibold text-rose-700"
+                                  : "text-slate-400"
+                              }`}
+                            >
+                              {order.actual_fee !== null
+                                ? `實付費 ${formatCurrency(order.actual_fee)}`
+                                : `預估費 ${formatCurrency(order.estimated_fee)}`}
+                            </div>
+                          )}
                         </td>
 
                         {/* Audit timestamp */}

@@ -15,6 +15,12 @@ export type BrokerMode = "mock" | "paper" | "live";
 export type LotType = "base" | "grid";
 export type AtrSource = "fetched" | "manual";
 export type StrategyMode = "new" | "rebalance";
+export type FeePreset =
+  | "zero"
+  | "ibkr_tiered"
+  | "ibkr_fixed"
+  | "percentage"
+  | "custom";
 
 export type OrderSide = "BUY" | "SELL";
 export type OrderType = "LMT" | "STP_LMT" | "TRAIL" | "TRAIL_LMT";
@@ -73,8 +79,17 @@ export interface LotInput {
   type: LotType;
   price: DecimalString;
   shares: number;
+  buy_fee?: DecimalString;
   filled_at?: string | null;
   note?: string | null;
+}
+
+export interface FeeSchedule {
+  preset: FeePreset;
+  per_share: DecimalString;
+  rate_pct: DecimalString;
+  min_fee: DecimalString;
+  max_pct: DecimalString | null;
 }
 
 export interface CalculatorComputeRequest {
@@ -88,7 +103,13 @@ export interface CalculatorComputeRequest {
   take_profit_atr_mult?: DecimalString;
   max_depth_atr_mult?: DecimalString;
   realized_profit?: DecimalString;
+  realized_fees?: DecimalString;
   base_profit_pool?: DecimalString;
+  fee_preset?: FeePreset;
+  fee_per_share?: DecimalString | null;
+  fee_rate_pct?: DecimalString | null;
+  fee_min?: DecimalString | null;
+  fee_max_pct?: DecimalString | null;
   atr_14_pct: DecimalString;
   atr_50_pct: DecimalString;
   holdings?: LotInput[];
@@ -110,10 +131,14 @@ export interface ComputedLot {
   shares: number;
   filled_at: string | null;
   note: string | null;
+  buy_fee: DecimalString;
   take_profit_price: DecimalString | null;
   take_profit_trail_pct: DecimalString | null;
   take_profit_reached: boolean | null;
   expected_profit: DecimalString | null;
+  estimated_sell_fee: DecimalString | null;
+  expected_net_profit: DecimalString | null;
+  fee_drag_pct: DecimalString | null;
   projected_base_pool: DecimalString | null;
   retain_shares: number;
   sell_shares: number;
@@ -124,6 +149,9 @@ export interface ReverseSell {
   sell_trigger_price: DecimalString;
   sell_trail_pct: DecimalString;
   expected_profit: DecimalString;
+  estimated_sell_fee: DecimalString;
+  expected_net_profit: DecimalString;
+  fee_drag_pct: DecimalString | null;
   projected_base_pool: DecimalString;
   retain_shares: number;
   sell_shares: number;
@@ -136,6 +164,7 @@ export interface FutureGridLevel {
   buy_max_price: DecimalString;
   buy_stop_limit_price: DecimalString;
   buy_shares: number;
+  estimated_buy_fee: DecimalString;
   cumulative_investment: DecimalString;
   take_profit_price: DecimalString;
   breached: boolean | null;
@@ -160,6 +189,11 @@ export interface StrategyDashboard {
   average_cost: DecimalString | null;
   budget: DecimalString;
   realized_profit: DecimalString;
+  realized_fees: DecimalString;
+  open_buy_fees: DecimalString;
+  total_fees_paid: DecimalString;
+  net_realized_profit: DecimalString;
+  realized_fee_drag_pct: DecimalString | null;
   effective_budget: DecimalString;
   base_profit_pool: DecimalString;
   invested_capital: DecimalString;
@@ -173,6 +207,7 @@ export interface StrategyDashboard {
 export interface CalculatorComputeResponse {
   symbol: string;
   mode: StrategyMode;
+  fee_schedule: FeeSchedule;
   params_summary: StrategyParamsSummary;
   dashboard: StrategyDashboard;
   holdings: ComputedLot[];
@@ -184,6 +219,7 @@ export interface StoredLot {
   type: LotType;
   price: DecimalString;
   shares: number;
+  buy_fee: DecimalString;
   filled_at: string | null;
   note: string | null;
 }
@@ -199,7 +235,17 @@ export interface HoldingResponse {
   take_profit_atr_mult: DecimalString;
   max_depth_atr_mult: DecimalString;
   realized_profit: DecimalString;
+  realized_fees: DecimalString;
+  open_buy_fees: DecimalString;
+  total_fees_paid: DecimalString;
+  net_realized_profit: DecimalString;
+  realized_fee_drag_pct: DecimalString | null;
   base_profit_pool: DecimalString;
+  fee_preset: FeePreset;
+  fee_per_share: DecimalString;
+  fee_rate_pct: DecimalString;
+  fee_min: DecimalString;
+  fee_max_pct: DecimalString | null;
   atr_14_pct: DecimalString | null;
   atr_50_pct: DecimalString | null;
   atr_source: AtrSource | null;
@@ -221,7 +267,13 @@ export interface UpsertHoldingRequest {
   take_profit_atr_mult?: DecimalString;
   max_depth_atr_mult?: DecimalString;
   realized_profit?: DecimalString;
+  realized_fees?: DecimalString;
   base_profit_pool?: DecimalString;
+  fee_preset?: FeePreset;
+  fee_per_share?: DecimalString | null;
+  fee_rate_pct?: DecimalString | null;
+  fee_min?: DecimalString | null;
+  fee_max_pct?: DecimalString | null;
   atr_14_pct?: DecimalString | null;
   atr_50_pct?: DecimalString | null;
   atr_source?: AtrSource | null;
@@ -232,6 +284,7 @@ export interface LotMutationRequest {
   type: LotType;
   price: DecimalString;
   shares: number;
+  buy_fee?: DecimalString;
   filled_at?: string | null;
   note?: string | null;
 }
@@ -249,21 +302,82 @@ export interface DeleteHoldingResponse {
 export interface SettleLotRequest {
   exit_price: DecimalString;
   retain_shares?: number | null;
+  exit_fee?: DecimalString | null;
+  note?: string | null;
 }
 
 export interface SettlementSummary {
+  settlement_id: string;
   lot_id: string;
   exit_price: DecimalString;
   realized_gain: DecimalString;
+  gross_gain: DecimalString;
+  buy_fee: DecimalString;
+  sell_fee: DecimalString;
+  total_fee: DecimalString;
+  net_gain: DecimalString;
+  fee_drag_pct: DecimalString | null;
   retain_shares: number;
   sell_shares: number;
   realized_profit: DecimalString;
+  realized_fees: DecimalString;
   base_profit_pool: DecimalString;
 }
 
 export interface SettleLotResponse {
   settlement: SettlementSummary;
   holding: HoldingResponse;
+}
+
+export interface SettlementRecord {
+  id: string;
+  symbol: string;
+  source_lot_id: string | null;
+  entry_price: DecimalString;
+  exit_price: DecimalString;
+  shares: number;
+  sell_shares: number;
+  retain_shares: number;
+  gross_gain: DecimalString;
+  buy_fee: DecimalString;
+  sell_fee: DecimalString;
+  total_fee: DecimalString;
+  net_gain: DecimalString;
+  fee_drag_pct: DecimalString | null;
+  filled_at: string | null;
+  settled_at: string;
+  note: string | null;
+}
+
+export interface SymbolFeeSummary {
+  symbol: string;
+  fee_preset: FeePreset;
+  settlement_count: number;
+  gross_realized_profit: DecimalString;
+  realized_fees: DecimalString;
+  open_buy_fees: DecimalString;
+  total_fees_paid: DecimalString;
+  net_realized_profit: DecimalString;
+  realized_fee_drag_pct: DecimalString | null;
+}
+
+export interface HoldingSettlementsResponse {
+  symbol: string;
+  summary: SymbolFeeSummary;
+  settlements: SettlementRecord[];
+}
+
+export interface PortfolioFeeSummaryResponse {
+  symbol_count: number;
+  settlement_count: number;
+  total_gross_realized_profit: DecimalString;
+  total_realized_fees: DecimalString;
+  total_open_buy_fees: DecimalString;
+  total_fees_paid: DecimalString;
+  total_net_realized_profit: DecimalString;
+  overall_realized_fee_drag_pct: DecimalString | null;
+  by_symbol: SymbolFeeSummary[];
+  recent_settlements: SettlementRecord[];
 }
 
 export interface BrokerHealthResponse {
@@ -291,6 +405,7 @@ export interface OrderDraftRequest {
   parent_order_id?: string | null;
   client_ref?: string | null;
   parent_client_ref?: string | null;
+  estimated_fee?: DecimalString | null;
 }
 
 export interface OrderPreviewRequest {
@@ -312,12 +427,14 @@ export interface OrderPreviewItem {
   outside_rth: boolean;
   reference_price: DecimalString;
   estimated_notional: DecimalString;
+  estimated_fee: DecimalString;
   warnings: WarningItem[];
 }
 
 export interface OrderPreviewResponse {
   previews: OrderPreviewItem[];
   total_estimated_notional: DecimalString;
+  total_estimated_fee: DecimalString;
 }
 
 export interface QueueOrdersRequest {
@@ -341,6 +458,7 @@ export interface RejectOrderRequest {
 export interface SimulateFillRequest {
   filled_price?: DecimalString | null;
   filled_shares?: number | null;
+  actual_fee?: DecimalString | null;
 }
 
 export interface OrderResponse {
@@ -363,9 +481,11 @@ export interface OrderResponse {
   trail_pct: DecimalString | null;
   outside_rth: boolean;
   estimated_notional: DecimalString | null;
+  estimated_fee: DecimalString | null;
   status: OrderStatus;
   filled_price: DecimalString | null;
   filled_shares: number | null;
+  actual_fee: DecimalString | null;
   rejection_reason: string | null;
   created_at: string;
   reviewed_at: string | null;

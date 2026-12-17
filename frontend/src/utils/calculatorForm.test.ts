@@ -30,7 +30,17 @@ describe("calculatorForm utilities", () => {
       take_profit_atr_mult: "0.5",
       max_depth_atr_mult: "6",
       realized_profit: "485.60",
+      realized_fees: "1.40",
+      open_buy_fees: "1.05",
+      total_fees_paid: "2.45",
+      net_realized_profit: "484.20",
+      realized_fee_drag_pct: "0.002883",
       base_profit_pool: "145.68",
+      fee_preset: "ibkr_tiered",
+      fee_per_share: "0.0035",
+      fee_rate_pct: "0.000000",
+      fee_min: "0.35",
+      fee_max_pct: "0.010000",
       atr_14_pct: "0.018500",
       atr_50_pct: "0.017200",
       atr_source: "fetched",
@@ -42,6 +52,11 @@ describe("calculatorForm utilities", () => {
     expect(form.base_ratio_pct).toBe("30");
     expect(form.trail_buffer_atr_mult).toBe("0.15");
     expect(form.stop_limit_slippage_atr_mult).toBe("0.05");
+    expect(form.realized_fees).toBe("1.40");
+    expect(form.fee_preset).toBe("ibkr_tiered");
+    expect(form.fee_per_share).toBe("0.0035");
+    expect(form.fee_min).toBe("0.35");
+    expect(form.fee_max_pct_input).toBe("1");
     expect(form.atr_14_pct_input).toBe("1.85");
     expect(form.atr_50_pct_input).toBe("1.72");
     expect(form.current_price).toBe("230.00");
@@ -73,7 +88,17 @@ describe("calculatorForm utilities", () => {
       take_profit_atr_mult: "0.5",
       max_depth_atr_mult: "6",
       realized_profit: "1120.50",
+      realized_fees: "1.40",
+      open_buy_fees: "1.05",
+      total_fees_paid: "2.45",
+      net_realized_profit: "1119.10",
+      realized_fee_drag_pct: "0.001249",
       base_profit_pool: "196.15",
+      fee_preset: "ibkr_tiered",
+      fee_per_share: "0.0035",
+      fee_rate_pct: "0.000000",
+      fee_min: "0.35",
+      fee_max_pct: "0.010000",
       atr_14_pct: "0.039500",
       atr_50_pct: "0.036800",
       atr_source: "fetched",
