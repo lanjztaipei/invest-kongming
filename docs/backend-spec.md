@@ -1,8 +1,8 @@
-# Quant Zifang（張良）後端現行規格（VAG Grid）
+# Invest Kongming（孔明）後端現行規格（VAG Grid）
 
-> *The strategist in the command tent. A modular decision-support system for daily order planning. (For fully automated execution, see `quant-hanxin`)*
+> *The tactician against the odds. A modular decision-support engine for systematic active trading. (For the strategist on the side of time, see `invest-zhongda`)*
 >
-> **文件定位**：本文件為 `quant-zifang` 後端系統的**現行活規格（Single Source of Truth）**，隨策略公式與 API 變更同步維護。
+> **文件定位**：本文件為 `invest-kongming` 後端系統的**現行活規格（Single Source of Truth）**，隨策略公式與 API 變更同步維護。
 
 ---
 
@@ -25,7 +25,7 @@
   - `503`：`MARKET_DATA_UNAVAILABLE`（上游行情抓取失敗且無降級快照可用時）
 - **策略警示格式**：`warnings: [{"code": "...", "message": "..."}]`（繁體中文）；同時命中多項時全數回傳，固定順序為阻斷型警示 `NO_POSITION`、`BUDGET_EXHAUSTED`、`GRID_FULL`（任一命中時 `future_grid = []`），其後附加非阻斷型提示警示 `HIGH_FEE_DRAG`（當任一既有網格或未來網格有正手續費且侵蝕毛利超過 `15%` 或導致預估淨利 `≤ 0` 時觸發，不阻斷網格展開）。
 - **持久化、雙執行模式與環境設定**：
-  - 使用 `pydantic-settings`（`BaseSettings`）自動載入環境變數與 `.env`（系統環境變數優先，專案根目錄附 `.env.example` 範本）；支援 `ENV`（`dev | prod`，預設 `dev`）、`APP_MODE`（`self_hosted | demo`，預設 `self_hosted`）、`LOG_LEVEL`（預設 `INFO`）、`DATABASE_URL`（PostgreSQL 連線字串，支援 `postgresql://`、`postgres://`、`postgresql+psycopg://` 與 Cloud SQL Unix Socket）、連線池參數（`DB_POOL_SIZE`、`DB_MAX_OVERFLOW`、`DB_POOL_TIMEOUT`、`DB_ECHO`）、Demo Session 參數（`DEMO_SESSION_TTL_HOURS`、`DEMO_COOKIE_NAME`）與 `CORS_ORIGINS`（逗號分隔 `http(s)://host[:port]`，禁止萬用字元 `*` 或結尾斜線），並相容 `ZIFANG_*` 前綴別名。
+  - 使用 `pydantic-settings`（`BaseSettings`）自動載入環境變數與 `.env`（系統環境變數優先，專案根目錄附 `.env.example` 範本）；支援 `ENV`（`dev | prod`，預設 `dev`）、`APP_MODE`（`self_hosted | demo`，預設 `self_hosted`）、`LOG_LEVEL`（預設 `INFO`）、`DATABASE_URL`（PostgreSQL 連線字串，支援 `postgresql://`、`postgres://`、`postgresql+psycopg://` 與 Cloud SQL Unix Socket）、連線池參數（`DB_POOL_SIZE`、`DB_MAX_OVERFLOW`、`DB_POOL_TIMEOUT`、`DB_ECHO`）、Demo Session 參數（`DEMO_SESSION_TTL_HOURS`、`DEMO_COOKIE_NAME`）與 `CORS_ORIGINS`（逗號分隔 `http(s)://host[:port]`，禁止萬用字元 `*` 或結尾斜線），並相容 `KONGMING_*` 前綴別名。
   - **純 PostgreSQL + SQLAlchemy 2.0 + Alembic**：持股設定與費率（`holdings`）、持股明細與買入手續費（`holding_lots`）、不可變歷史停利結算與手續費帳本（`settlement_records`）、全域行情快取（`atr_cache`）、Demo 訪客工作階段（`demo_sessions`）、人工審查委託與預估／實填手續費（`orders`）與送單冪等鍵（`order_submissions`）皆以 SQLAlchemy 2.0 Typed ORM 搭配 PostgreSQL 原生 `NUMERIC` 儲存（零 `FLOAT`），結構演進一律由 `backend/alembic/` 版本化管理（`alembic upgrade head`）。
   - **Session 資料隔離與免登入 Demo**：`self_hosted` 模式固定使用 `session_id = "default"`；`demo` 模式透過同源 `HttpOnly Cookie`（`SameSite=Lax`、`prod` 啟用 `Secure`）為每位訪客建立獨立隔離空間（含 TTL 過期自動清理），首次造訪、Cookie 過期或資料庫查無時皆透明自動建立並預載 5 檔美股／ETF 範例持股（`AAPL`、`GOOGL`、`MSFT`、`NVDA`、`GLDM`，含預設券商費率、買入手續費與對應之歷史 `settlement_records`），絕不回 `404`。
   - 應用啟動元件初始化（日誌層級、Windows 非 ASCII `CURL_CA_BUNDLE` 檢查、SQLAlchemy 連線池、`MarketDataProvider`、`SqlAlchemyDemoSessionManager` 與時鐘注入）與優雅關閉（`engine.dispose()`）統一透過 FastAPI `lifespan` 管理；`HoldingsRepository` 與 `BrokerAdapter` 皆為 Request-scoped `Depends` 依賴注入，不讓 ORM Model 或 SQL 洩漏至 Router 層。

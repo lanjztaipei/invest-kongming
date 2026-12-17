@@ -2,7 +2,7 @@ param(
     [ValidateSet("demo", "self_hosted")]
     [string]$AppMode = "demo",
 
-    [string]$PgContainerName = "quant-zifang-pg-dev",
+    [string]$PgContainerName = "invest-kongming-pg-dev",
 
     [switch]$NoBrowser
 )
@@ -12,7 +12,7 @@ $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $BackendDir = Join-Path $RepoRoot "backend"
 $FrontendDir = Join-Path $RepoRoot "frontend"
-$DefaultDatabaseUrl = "postgresql+psycopg://postgres:postgres@localhost:5432/quant_zifang"
+$DefaultDatabaseUrl = "postgresql+psycopg://postgres:postgres@localhost:5432/invest_kongming"
 $DatabaseUrl = if ($env:DATABASE_URL) { $env:DATABASE_URL } else { $DefaultDatabaseUrl }
 
 function Require-Command {
@@ -59,7 +59,7 @@ if (-not $containerInfo) {
     docker run -d --name $PgContainerName `
         -e POSTGRES_USER=postgres `
         -e POSTGRES_PASSWORD=postgres `
-        -e POSTGRES_DB=quant_zifang `
+        -e POSTGRES_DB=invest_kongming `
         -p 127.0.0.1:5432:5432 `
         postgres:16-alpine | Out-Null
     if ($LASTEXITCODE -ne 0) {
@@ -78,7 +78,7 @@ if (-not $containerInfo) {
 Write-Host "[dev] Waiting for PostgreSQL to accept connections..." -ForegroundColor Cyan
 $pgReady = $false
 for ($i = 0; $i -lt 30; $i++) {
-    $null = docker exec $PgContainerName pg_isready -U postgres -d quant_zifang 2>&1
+    $null = docker exec $PgContainerName pg_isready -U postgres -d invest_kongming 2>&1
     if ($LASTEXITCODE -eq 0) {
         $pgReady = $true
         break
@@ -119,7 +119,7 @@ $escapedFrontendDir = $FrontendDir.Replace("'", "''")
 $escapedDbUrl = $DatabaseUrl.Replace("'", "''")
 
 $backendCmd = @"
-`$Host.UI.RawUI.WindowTitle = 'Quant Zifang Backend ($AppMode) :8000'
+`$Host.UI.RawUI.WindowTitle = 'Invest Kongming Backend ($AppMode) :8000'
 Set-Location '$escapedBackendDir'
 `$env:ENV = 'dev'
 `$env:APP_MODE = '$AppMode'
@@ -129,7 +129,7 @@ uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 "@
 
 $frontendCmd = @"
-`$Host.UI.RawUI.WindowTitle = 'Quant Zifang Frontend :5173'
+`$Host.UI.RawUI.WindowTitle = 'Invest Kongming Frontend :5173'
 Set-Location '$escapedFrontendDir'
 Write-Host '[frontend] Starting Vite dev server (HMR)...' -ForegroundColor Cyan
 npm run dev
@@ -147,7 +147,7 @@ $frontendUp = Wait-HttpReady -Url "http://127.0.0.1:5173" -TimeoutSeconds 25
 
 Write-Host ""
 Write-Host "==========================================" -ForegroundColor Green
-Write-Host " Quant Zifang Local Dev Ready ($AppMode)" -ForegroundColor Green
+Write-Host " Invest Kongming Local Dev Ready ($AppMode)" -ForegroundColor Green
 Write-Host " Frontend (HMR): http://127.0.0.1:5173" -ForegroundColor Green
 Write-Host " Backend Docs:   http://127.0.0.1:8000/docs" -ForegroundColor Green
 Write-Host "==========================================" -ForegroundColor Green

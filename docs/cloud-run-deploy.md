@@ -1,6 +1,6 @@
-# Quant Zifang（張良）GCP Cloud Run + Cloud SQL 公開 Demo 部署指引
+# Invest Kongming（孔明）GCP Cloud Run + Cloud SQL 公開 Demo 部署指引
 
-本文件提供從零開始將 `quant-zifang` 單容器公開 Demo（`APP_MODE=demo`）部署至 **Google Cloud Run** 與 **Cloud SQL for PostgreSQL** 的完整步驟與成本控管建議。
+本文件提供從零開始將 `invest-kongming` 單容器公開 Demo（`APP_MODE=demo`）部署至 **Google Cloud Run** 與 **Cloud SQL for PostgreSQL** 的完整步驟與成本控管建議。
 
 ---
 
@@ -49,13 +49,13 @@ gcloud config set project YOUR_PROJECT_ID
 ```bash
 export PROJECT_ID="YOUR_PROJECT_ID"
 export REGION="asia-east1"                  # 台灣低延遲；亦可改用 us-central1
-export AR_REPO="quant-zifang"
-export SERVICE_NAME="quant-zifang"
-export SQL_INSTANCE_NAME="quant-zifang-pg"
-export DB_NAME="quant_zifang"
-export DB_USER="zifang_app"
-export DATABASE_URL_SECRET="quant-zifang-database-url"
-export SA_NAME="quant-zifang-runner"
+export AR_REPO="invest-kongming"
+export SERVICE_NAME="invest-kongming"
+export SQL_INSTANCE_NAME="invest-kongming-pg"
+export DB_NAME="invest_kongming"
+export DB_USER="kongming_app"
+export DATABASE_URL_SECRET="invest-kongming-database-url"
+export SA_NAME="invest-kongming-runner"
 export SA_EMAIL="${SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
 ```
 
@@ -77,7 +77,7 @@ gcloud services enable \
 gcloud artifacts repositories create "${AR_REPO}" \
   --repository-format=docker \
   --location="${REGION}" \
-  --description="Quant Zifang container images" \
+  --description="Invest Kongming container images" \
   --project "${PROJECT_ID}"
 ```
 
@@ -119,7 +119,7 @@ echo "CLOUD_SQL_INSTANCE=${CLOUD_SQL_INSTANCE}"
 
 ### 2.4 將 Unix Socket 格式的 `DATABASE_URL` 存入 Secret Manager
 
-`quant-zifang` 後端已原生支援 Cloud SQL Unix Socket 連線字串格式：
+`invest-kongming` 後端已原生支援 Cloud SQL Unix Socket 連線字串格式：
 `postgresql+psycopg://USER:PASSWORD@/DB_NAME?host=/cloudsql/PROJECT:REGION:INSTANCE`
 
 ```bash
@@ -143,7 +143,7 @@ unset DB_PASSWORD
 ```bash
 # 建立 Cloud Run 專用執行身分
 gcloud iam service-accounts create "${SA_NAME}" \
-  --display-name="Quant Zifang Cloud Run Runtime" \
+  --display-name="Invest Kongming Cloud Run Runtime" \
   --project "${PROJECT_ID}"
 
 # 允許連接 Cloud SQL

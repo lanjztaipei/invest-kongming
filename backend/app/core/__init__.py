@@ -1,1 +1,1 @@
-"""Pure domain core modules for Quant Zifang (no FastAPI, yfinance, or file I/O)."""
+"""Pure domain core modules for Invest Kongming (no FastAPI, yfinance, or file I/O)."""

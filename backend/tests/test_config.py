@@ -11,51 +11,51 @@ from app.config import DEFAULT_CORS_ORIGINS, DEFAULT_DATABASE_URL, Settings
 
 _SETTINGS_ENV_KEYS = (
     "ENV",
-    "ZIFANG_ENV",
+    "KONGMING_ENV",
     "APP_MODE",
-    "ZIFANG_APP_MODE",
+    "KONGMING_APP_MODE",
     "LOG_LEVEL",
-    "ZIFANG_LOG_LEVEL",
+    "KONGMING_LOG_LEVEL",
     "DATABASE_URL",
-    "ZIFANG_DATABASE_URL",
+    "KONGMING_DATABASE_URL",
     "DB_POOL_SIZE",
-    "ZIFANG_DB_POOL_SIZE",
+    "KONGMING_DB_POOL_SIZE",
     "DB_MAX_OVERFLOW",
-    "ZIFANG_DB_MAX_OVERFLOW",
+    "KONGMING_DB_MAX_OVERFLOW",
     "DB_POOL_TIMEOUT",
-    "ZIFANG_DB_POOL_TIMEOUT",
+    "KONGMING_DB_POOL_TIMEOUT",
     "DB_ECHO",
-    "ZIFANG_DB_ECHO",
+    "KONGMING_DB_ECHO",
     "DEMO_SESSION_TTL_HOURS",
-    "ZIFANG_DEMO_SESSION_TTL_HOURS",
+    "KONGMING_DEMO_SESSION_TTL_HOURS",
     "DEMO_COOKIE_NAME",
-    "ZIFANG_DEMO_COOKIE_NAME",
+    "KONGMING_DEMO_COOKIE_NAME",
     "DEMO_MAX_ACTIVE_SESSIONS",
-    "ZIFANG_DEMO_MAX_ACTIVE_SESSIONS",
+    "KONGMING_DEMO_MAX_ACTIVE_SESSIONS",
     "DEMO_MAX_SYMBOLS_PER_SESSION",
-    "ZIFANG_DEMO_MAX_SYMBOLS_PER_SESSION",
+    "KONGMING_DEMO_MAX_SYMBOLS_PER_SESSION",
     "DEMO_MAX_LOTS_PER_SYMBOL",
-    "ZIFANG_DEMO_MAX_LOTS_PER_SYMBOL",
+    "KONGMING_DEMO_MAX_LOTS_PER_SYMBOL",
     "DEMO_MAX_ORDERS_PER_SESSION",
-    "ZIFANG_DEMO_MAX_ORDERS_PER_SESSION",
+    "KONGMING_DEMO_MAX_ORDERS_PER_SESSION",
     "RATE_LIMIT_ENABLED",
-    "ZIFANG_RATE_LIMIT_ENABLED",
+    "KONGMING_RATE_LIMIT_ENABLED",
     "RATE_LIMIT_WINDOW_SECONDS",
-    "ZIFANG_RATE_LIMIT_WINDOW_SECONDS",
+    "KONGMING_RATE_LIMIT_WINDOW_SECONDS",
     "RATE_LIMIT_API_PER_WINDOW",
-    "ZIFANG_RATE_LIMIT_API_PER_WINDOW",
+    "KONGMING_RATE_LIMIT_API_PER_WINDOW",
     "RATE_LIMIT_DEMO_SESSION_PER_WINDOW",
-    "ZIFANG_RATE_LIMIT_DEMO_SESSION_PER_WINDOW",
+    "KONGMING_RATE_LIMIT_DEMO_SESSION_PER_WINDOW",
     "RATE_LIMIT_MARKET_PER_WINDOW",
-    "ZIFANG_RATE_LIMIT_MARKET_PER_WINDOW",
+    "KONGMING_RATE_LIMIT_MARKET_PER_WINDOW",
     "RATE_LIMIT_MARKET_PER_DAY",
-    "ZIFANG_RATE_LIMIT_MARKET_PER_DAY",
+    "KONGMING_RATE_LIMIT_MARKET_PER_DAY",
     "MARKET_UPSTREAM_COOLDOWN_SECONDS",
-    "ZIFANG_MARKET_UPSTREAM_COOLDOWN_SECONDS",
+    "KONGMING_MARKET_UPSTREAM_COOLDOWN_SECONDS",
     "CORS_ORIGINS",
-    "ZIFANG_CORS_ORIGINS",
+    "KONGMING_CORS_ORIGINS",
     "STATIC_DIR",
-    "ZIFANG_STATIC_DIR",
+    "KONGMING_STATIC_DIR",
 )
 
 
@@ -76,7 +76,7 @@ def test_settings_defaults_without_env_file(clean_settings_env: None) -> None:
     assert cfg.db_pool_timeout == 30
     assert cfg.db_echo is False
     assert cfg.demo_session_ttl_hours == 24
-    assert cfg.demo_cookie_name == "zifang_demo_session"
+    assert cfg.demo_cookie_name == "kongming_demo_session"
     assert cfg.demo_max_active_sessions == 500
     assert cfg.demo_max_symbols_per_session == 20
     assert cfg.demo_max_lots_per_symbol == 100
@@ -129,16 +129,16 @@ def test_settings_loads_dotenv_and_env_overrides_dotenv(
     assert cfg_override.env == "prod"
 
 
-def test_settings_supports_zifang_prefix_aliases_and_json_cors(
+def test_settings_supports_kongming_prefix_aliases_and_json_cors(
     monkeypatch: pytest.MonkeyPatch,
     clean_settings_env: None,
 ) -> None:
-    monkeypatch.setenv("ZIFANG_ENV", "PROD")
-    monkeypatch.setenv("ZIFANG_APP_MODE", "DEMO")
-    monkeypatch.setenv("ZIFANG_LOG_LEVEL", "error")
-    monkeypatch.setenv("ZIFANG_DATABASE_URL", "postgres://user:pw@pg.internal:5432/zifang")
+    monkeypatch.setenv("KONGMING_ENV", "PROD")
+    monkeypatch.setenv("KONGMING_APP_MODE", "DEMO")
+    monkeypatch.setenv("KONGMING_LOG_LEVEL", "error")
+    monkeypatch.setenv("KONGMING_DATABASE_URL", "postgres://user:pw@pg.internal:5432/kongming")
     monkeypatch.setenv(
-        "ZIFANG_CORS_ORIGINS",
+        "KONGMING_CORS_ORIGINS",
         '["https://trade.example.com", "http://127.0.0.1:5173"]',
     )
 
@@ -146,7 +146,7 @@ def test_settings_supports_zifang_prefix_aliases_and_json_cors(
     assert cfg.env == "prod"
     assert cfg.app_mode == "demo"
     assert cfg.log_level == "ERROR"
-    assert cfg.database_url == "postgresql+psycopg://user:pw@pg.internal:5432/zifang"
+    assert cfg.database_url == "postgresql+psycopg://user:pw@pg.internal:5432/kongming"
     assert cfg.cors_origins == ("https://trade.example.com", "http://127.0.0.1:5173")
 
 
@@ -168,7 +168,7 @@ def test_settings_is_immutable(clean_settings_env: None) -> None:
         ("DATABASE_URL", "sqlite:///local.db"),
         ("DATABASE_URL", "mysql://user:pass@localhost/db"),
         ("DATABASE_URL", "postgresql://user:pass@localhost/"),
-        ("DATABASE_URL", "postgresql://user:pass@/quant_zifang"),
+        ("DATABASE_URL", "postgresql://user:pass@/invest_kongming"),
         ("DB_POOL_SIZE", "0"),
         ("DB_MAX_OVERFLOW", "-1"),
         ("DEMO_SESSION_TTL_HOURS", "0"),
@@ -212,22 +212,22 @@ def test_settings_database_url_normalization_and_cloud_sql_socket(
     monkeypatch: pytest.MonkeyPatch,
     clean_settings_env: None,
 ) -> None:
-    monkeypatch.setenv("DATABASE_URL", "postgresql://user:pass@db.internal:5432/zifang")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://user:pass@db.internal:5432/kongming")
     cfg = Settings.from_env(env_file=None)
-    assert cfg.database_url == "postgresql+psycopg://user:pass@db.internal:5432/zifang"
+    assert cfg.database_url == "postgresql+psycopg://user:pass@db.internal:5432/kongming"
 
-    monkeypatch.setenv("DATABASE_URL", "postgres://user:pass@db.internal/zifang")
+    monkeypatch.setenv("DATABASE_URL", "postgres://user:pass@db.internal/kongming")
     cfg_pg = Settings.from_env(env_file=None)
-    assert cfg_pg.database_url == "postgresql+psycopg://user:pass@db.internal/zifang"
+    assert cfg_pg.database_url == "postgresql+psycopg://user:pass@db.internal/kongming"
 
     monkeypatch.setenv(
         "DATABASE_URL",
-        "postgresql+psycopg://user:pass@/zifang?host=/cloudsql/proj:us-central1:inst",
+        "postgresql+psycopg://user:pass@/kongming?host=/cloudsql/proj:us-central1:inst",
     )
     cfg_socket = Settings.from_env(env_file=None)
     assert (
         cfg_socket.database_url
-        == "postgresql+psycopg://user:pass@/zifang?host=/cloudsql/proj:us-central1:inst"
+        == "postgresql+psycopg://user:pass@/kongming?host=/cloudsql/proj:us-central1:inst"
     )
 
 
@@ -272,17 +272,17 @@ def test_settings_rate_limit_and_demo_quota_aliases(
     monkeypatch: pytest.MonkeyPatch,
     clean_settings_env: None,
 ) -> None:
-    monkeypatch.setenv("ZIFANG_RATE_LIMIT_ENABLED", "false")
-    monkeypatch.setenv("ZIFANG_RATE_LIMIT_WINDOW_SECONDS", "30")
-    monkeypatch.setenv("ZIFANG_RATE_LIMIT_API_PER_WINDOW", "60")
-    monkeypatch.setenv("ZIFANG_RATE_LIMIT_DEMO_SESSION_PER_WINDOW", "4")
-    monkeypatch.setenv("ZIFANG_RATE_LIMIT_MARKET_PER_WINDOW", "12")
-    monkeypatch.setenv("ZIFANG_RATE_LIMIT_MARKET_PER_DAY", "25")
-    monkeypatch.setenv("ZIFANG_MARKET_UPSTREAM_COOLDOWN_SECONDS", "300")
-    monkeypatch.setenv("ZIFANG_DEMO_MAX_ACTIVE_SESSIONS", "100")
-    monkeypatch.setenv("ZIFANG_DEMO_MAX_SYMBOLS_PER_SESSION", "10")
-    monkeypatch.setenv("ZIFANG_DEMO_MAX_LOTS_PER_SYMBOL", "50")
-    monkeypatch.setenv("ZIFANG_DEMO_MAX_ORDERS_PER_SESSION", "80")
+    monkeypatch.setenv("KONGMING_RATE_LIMIT_ENABLED", "false")
+    monkeypatch.setenv("KONGMING_RATE_LIMIT_WINDOW_SECONDS", "30")
+    monkeypatch.setenv("KONGMING_RATE_LIMIT_API_PER_WINDOW", "60")
+    monkeypatch.setenv("KONGMING_RATE_LIMIT_DEMO_SESSION_PER_WINDOW", "4")
+    monkeypatch.setenv("KONGMING_RATE_LIMIT_MARKET_PER_WINDOW", "12")
+    monkeypatch.setenv("KONGMING_RATE_LIMIT_MARKET_PER_DAY", "25")
+    monkeypatch.setenv("KONGMING_MARKET_UPSTREAM_COOLDOWN_SECONDS", "300")
+    monkeypatch.setenv("KONGMING_DEMO_MAX_ACTIVE_SESSIONS", "100")
+    monkeypatch.setenv("KONGMING_DEMO_MAX_SYMBOLS_PER_SESSION", "10")
+    monkeypatch.setenv("KONGMING_DEMO_MAX_LOTS_PER_SYMBOL", "50")
+    monkeypatch.setenv("KONGMING_DEMO_MAX_ORDERS_PER_SESSION", "80")
 
     cfg = Settings.from_env(env_file=None)
     assert cfg.rate_limit_enabled is False
@@ -310,7 +310,7 @@ def test_settings_static_dir_parsing_and_alias(
     assert Settings.from_env(env_file=None).static_dir == tmp_path
 
     monkeypatch.delenv("STATIC_DIR")
-    monkeypatch.setenv("ZIFANG_STATIC_DIR", str(tmp_path / "dist"))
+    monkeypatch.setenv("KONGMING_STATIC_DIR", str(tmp_path / "dist"))
     assert Settings.from_env(env_file=None).static_dir == tmp_path / "dist"
 
     assert Settings(static_dir=tmp_path).static_dir == tmp_path

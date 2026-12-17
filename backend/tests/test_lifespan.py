@@ -35,7 +35,7 @@ def test_ensure_ascii_ca_bundle_copies_atomically_for_non_ascii_path(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("CURL_CA_BUNDLE", raising=False)
-    non_ascii_dir = tmp_path / "張良_certs"
+    non_ascii_dir = tmp_path / "孔明_certs"
     non_ascii_dir.mkdir()
     src_cert = non_ascii_dir / "cacert.pem"
     src_cert.write_text("DUMMY-CERT-V1", encoding="utf-8")
@@ -53,7 +53,7 @@ def test_ensure_ascii_ca_bundle_copies_atomically_for_non_ascii_path(
     )
 
     dst = ensure_ascii_ca_bundle()
-    assert dst == ascii_temp_dir / "quant_zifang_cacert.pem"
+    assert dst == ascii_temp_dir / "invest_kongming_cacert.pem"
     assert dst.read_text(encoding="utf-8") == "DUMMY-CERT-V1"
     assert os.environ["CURL_CA_BUNDLE"] == str(dst)
 
@@ -75,7 +75,7 @@ def test_lifespan_initializes_resources_logging_and_ca_bundle_once(
     def fake_ensure_ca() -> Path:
         nonlocal ca_calls
         ca_calls += 1
-        return tmp_path / "quant_zifang_cacert.pem"
+        return tmp_path / "invest_kongming_cacert.pem"
 
     monkeypatch.setattr("app.main.ensure_ascii_ca_bundle", fake_ensure_ca)
 
@@ -107,5 +107,5 @@ def test_lifespan_initializes_resources_logging_and_ca_bundle_once(
         assert resp.json() == {"status": "ok"}
 
     assert ca_calls == 1
-    assert any("Quant Zifang API started" in rec.message for rec in caplog.records)
-    assert any("Quant Zifang API shutting down" in rec.message for rec in caplog.records)
+    assert any("Invest Kongming API started" in rec.message for rec in caplog.records)
+    assert any("Invest Kongming API shutting down" in rec.message for rec in caplog.records)

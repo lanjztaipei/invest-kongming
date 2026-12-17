@@ -1,7 +1,7 @@
 [project]
-name = "quant-zifang-backend"
+name = "invest-kongming-backend"
 version = "0.1.0"
-description = "Quant Zifang（張良）每日開盤前交易掛單決策支援系統後端（波動率自適應網格 VAG Grid）"
+description = "Invest Kongming（孔明）每日開盤前交易掛單決策支援系統後端（波動率自適應網格 VAG Grid）"
 requires-python = ">=3.12"
 dependencies = [
     "alembic>=1.14.0",

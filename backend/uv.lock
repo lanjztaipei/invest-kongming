@@ -2006,7 +2006,7 @@ wheels = [
 ]
 
 [[package]]
-name = "quant-zifang-backend"
+name = "invest-kongming-backend"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [

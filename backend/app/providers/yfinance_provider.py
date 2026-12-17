@@ -48,11 +48,11 @@ def ensure_ascii_ca_bundle() -> Path | None:
             return None
 
         tmp_dir = Path(tempfile.gettempdir())
-        ca_dst = tmp_dir / "quant_zifang_cacert.pem"
+        ca_dst = tmp_dir / "invest_kongming_cacert.pem"
         src_size = Path(ca_src).stat().st_size
         if not ca_dst.exists() or ca_dst.stat().st_size != src_size:
             fd, tmp_name = tempfile.mkstemp(
-                prefix="quant_zifang_cacert_",
+                prefix="invest_kongming_cacert_",
                 suffix=".tmp",
                 dir=str(tmp_dir),
             )

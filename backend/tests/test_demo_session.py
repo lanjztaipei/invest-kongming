@@ -139,7 +139,7 @@ def test_demo_first_visit_auto_seeds_and_sets_httponly_cookie_flags(
     assert resp.json() == {"symbols": list(DEMO_SEED_SYMBOLS)}
 
     set_cookie = resp.headers.get("set-cookie", "")
-    assert "zifang_demo_session=" in set_cookie
+    assert "kongming_demo_session=" in set_cookie
     assert "HttpOnly" in set_cookie
     assert "SameSite=lax" in set_cookie.lower().replace("samesite=lax", "SameSite=lax")
     assert "Max-Age=43200" in set_cookie
@@ -163,15 +163,15 @@ def test_demo_unknown_ticker_on_first_visit_still_sets_cookie(
     resp = client.get("/api/v1/holdings/NONEXISTENT")
     assert resp.status_code == 404
     assert resp.json()["code"] == "NOT_FOUND"
-    assert "zifang_demo_session=" in resp.headers.get("set-cookie", "")
+    assert "kongming_demo_session=" in resp.headers.get("set-cookie", "")
 
     # Subsequent call reuses the created session cookie and sees the 5 seeded tickers
-    first_sid = client.cookies.get("zifang_demo_session")
+    first_sid = client.cookies.get("kongming_demo_session")
     assert first_sid is not None
     list_resp = client.get("/api/v1/holdings")
     assert list_resp.status_code == 200
     assert list_resp.json() == {"symbols": list(DEMO_SEED_SYMBOLS)}
-    assert client.cookies.get("zifang_demo_session") == first_sid
+    assert client.cookies.get("kongming_demo_session") == first_sid
 
 
 def test_demo_multi_visitor_isolation_and_crud_settlement(
@@ -197,17 +197,17 @@ def test_demo_multi_visitor_isolation_and_crud_settlement(
     # Even if Visitor A tries to spoof cookie="default", it must get a fresh isolated demo session
     resp_a = visitor_a.get(
         "/api/v1/holdings",
-        headers={"Cookie": f"zifang_demo_session={DEFAULT_SESSION_ID}"},
+        headers={"Cookie": f"kongming_demo_session={DEFAULT_SESSION_ID}"},
     )
     assert resp_a.status_code == 200
     assert resp_a.json() == {"symbols": list(DEMO_SEED_SYMBOLS)}
-    sid_a = visitor_a.cookies.get("zifang_demo_session")
+    sid_a = visitor_a.cookies.get("kongming_demo_session")
     assert sid_a is not None
     assert sid_a != DEFAULT_SESSION_ID
 
     resp_b = visitor_b.get("/api/v1/holdings")
     assert resp_b.status_code == 200
-    sid_b = visitor_b.cookies.get("zifang_demo_session")
+    sid_b = visitor_b.cookies.get("kongming_demo_session")
     assert sid_b is not None
     assert sid_b != sid_a
 
@@ -250,7 +250,7 @@ def test_demo_expired_or_missing_session_transparently_rebuilds_without_404(
     client = make_client(app_mode="demo", clock=clock, demo_session_ttl_hours=2)
 
     assert client.get("/api/v1/holdings").status_code == 200
-    original_sid = client.cookies.get("zifang_demo_session")
+    original_sid = client.cookies.get("kongming_demo_session")
     assert original_sid is not None
 
     # Mutate holdings in original session
@@ -262,7 +262,7 @@ def test_demo_expired_or_missing_session_transparently_rebuilds_without_404(
     after_expire = client.get("/api/v1/holdings/GLDM")
     assert after_expire.status_code == 200
     assert after_expire.json()["symbol"] == "GLDM"
-    rebuilt_sid = client.cookies.get("zifang_demo_session")
+    rebuilt_sid = client.cookies.get("kongming_demo_session")
     assert rebuilt_sid is not None
     assert rebuilt_sid != original_sid
 
@@ -283,7 +283,7 @@ def test_demo_expired_or_missing_session_transparently_rebuilds_without_404(
     after_db_wipe = client.get("/api/v1/holdings")
     assert after_db_wipe.status_code == 200
     assert after_db_wipe.json() == {"symbols": list(DEMO_SEED_SYMBOLS)}
-    third_sid = client.cookies.get("zifang_demo_session")
+    third_sid = client.cookies.get("kongming_demo_session")
     assert third_sid is not None
     assert third_sid != rebuilt_sid
 
@@ -297,8 +297,8 @@ def test_demo_reset_restores_clean_seeds_and_clears_orders(
 
     assert visitor_a.get("/api/v1/holdings").status_code == 200
     assert visitor_b.get("/api/v1/holdings").status_code == 200
-    sid_a = visitor_a.cookies.get("zifang_demo_session")
-    sid_b = visitor_b.cookies.get("zifang_demo_session")
+    sid_a = visitor_a.cookies.get("kongming_demo_session")
+    sid_b = visitor_b.cookies.get("kongming_demo_session")
     assert sid_a is not None
     assert sid_b is not None
 
@@ -339,7 +339,7 @@ def test_demo_reset_restores_clean_seeds_and_clears_orders(
     reset_resp = visitor_a.post("/api/v1/demo/reset")
     assert reset_resp.status_code == 200
     assert reset_resp.json() == {"reset": True, "symbols": list(DEMO_SEED_SYMBOLS)}
-    assert visitor_a.cookies.get("zifang_demo_session") == sid_a
+    assert visitor_a.cookies.get("kongming_demo_session") == sid_a
     assert visitor_a.get("/api/v1/holdings").json() == {"symbols": list(DEMO_SEED_SYMBOLS)}
     assert len(visitor_a.get("/api/v1/holdings/AAPL").json()["lots"]) == 3
 
@@ -366,7 +366,7 @@ def test_demo_reset_restores_clean_seeds_and_clears_orders(
     fresh_reset = fresh_visitor.post("/api/v1/demo/reset")
     assert fresh_reset.status_code == 200
     assert fresh_reset.json() == {"reset": True, "symbols": list(DEMO_SEED_SYMBOLS)}
-    assert "zifang_demo_session=" in fresh_reset.headers.get("set-cookie", "")
+    assert "kongming_demo_session=" in fresh_reset.headers.get("set-cookie", "")
 
 
 def test_cleanup_expired_sessions_removes_only_expired_demo_data(

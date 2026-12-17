@@ -20,7 +20,7 @@ AppMode = Literal["demo", "self_hosted"]
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 
 DEFAULT_DATABASE_URL: Final[str] = (
-    "postgresql+psycopg://postgres:postgres@localhost:5432/quant_zifang"
+    "postgresql+psycopg://postgres:postgres@localhost:5432/invest_kongming"
 )
 _COOKIE_NAME_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
@@ -84,7 +84,7 @@ def _normalize_postgres_url(value: Any) -> str:
 
 
 class Settings(BaseSettings):
-    """Validated runtime settings for Quant Zifang backend."""
+    """Validated runtime settings for Invest Kongming backend."""
 
     model_config = SettingsConfigDict(
         env_file=_DEFAULT_ENV_FILES,
@@ -96,58 +96,58 @@ class Settings(BaseSettings):
 
     env: EnvName = Field(
         default="dev",
-        validation_alias=AliasChoices("ENV", "ZIFANG_ENV"),
+        validation_alias=AliasChoices("ENV", "KONGMING_ENV"),
     )
     app_mode: AppMode = Field(
         default="self_hosted",
-        validation_alias=AliasChoices("APP_MODE", "ZIFANG_APP_MODE"),
+        validation_alias=AliasChoices("APP_MODE", "KONGMING_APP_MODE"),
     )
     log_level: LogLevel = Field(
         default="INFO",
-        validation_alias=AliasChoices("LOG_LEVEL", "ZIFANG_LOG_LEVEL"),
+        validation_alias=AliasChoices("LOG_LEVEL", "KONGMING_LOG_LEVEL"),
     )
     database_url: str = Field(
         default=DEFAULT_DATABASE_URL,
-        validation_alias=AliasChoices("DATABASE_URL", "ZIFANG_DATABASE_URL"),
+        validation_alias=AliasChoices("DATABASE_URL", "KONGMING_DATABASE_URL"),
     )
     db_pool_size: int = Field(
         default=5,
         ge=1,
         le=100,
-        validation_alias=AliasChoices("DB_POOL_SIZE", "ZIFANG_DB_POOL_SIZE"),
+        validation_alias=AliasChoices("DB_POOL_SIZE", "KONGMING_DB_POOL_SIZE"),
     )
     db_max_overflow: int = Field(
         default=10,
         ge=0,
         le=100,
-        validation_alias=AliasChoices("DB_MAX_OVERFLOW", "ZIFANG_DB_MAX_OVERFLOW"),
+        validation_alias=AliasChoices("DB_MAX_OVERFLOW", "KONGMING_DB_MAX_OVERFLOW"),
     )
     db_pool_timeout: int = Field(
         default=30,
         ge=1,
         le=300,
-        validation_alias=AliasChoices("DB_POOL_TIMEOUT", "ZIFANG_DB_POOL_TIMEOUT"),
+        validation_alias=AliasChoices("DB_POOL_TIMEOUT", "KONGMING_DB_POOL_TIMEOUT"),
     )
     db_echo: bool = Field(
         default=False,
-        validation_alias=AliasChoices("DB_ECHO", "ZIFANG_DB_ECHO"),
+        validation_alias=AliasChoices("DB_ECHO", "KONGMING_DB_ECHO"),
     )
     demo_session_ttl_hours: int = Field(
         default=24,
         ge=1,
         le=720,
-        validation_alias=AliasChoices("DEMO_SESSION_TTL_HOURS", "ZIFANG_DEMO_SESSION_TTL_HOURS"),
+        validation_alias=AliasChoices("DEMO_SESSION_TTL_HOURS", "KONGMING_DEMO_SESSION_TTL_HOURS"),
     )
     demo_cookie_name: str = Field(
-        default="zifang_demo_session",
-        validation_alias=AliasChoices("DEMO_COOKIE_NAME", "ZIFANG_DEMO_COOKIE_NAME"),
+        default="kongming_demo_session",
+        validation_alias=AliasChoices("DEMO_COOKIE_NAME", "KONGMING_DEMO_COOKIE_NAME"),
     )
     demo_max_active_sessions: int = Field(
         default=500,
         ge=1,
         le=100000,
         validation_alias=AliasChoices(
-            "DEMO_MAX_ACTIVE_SESSIONS", "ZIFANG_DEMO_MAX_ACTIVE_SESSIONS"
+            "DEMO_MAX_ACTIVE_SESSIONS", "KONGMING_DEMO_MAX_ACTIVE_SESSIONS"
         ),
     )
     demo_max_symbols_per_session: int = Field(
@@ -155,7 +155,7 @@ class Settings(BaseSettings):
         ge=1,
         le=1000,
         validation_alias=AliasChoices(
-            "DEMO_MAX_SYMBOLS_PER_SESSION", "ZIFANG_DEMO_MAX_SYMBOLS_PER_SESSION"
+            "DEMO_MAX_SYMBOLS_PER_SESSION", "KONGMING_DEMO_MAX_SYMBOLS_PER_SESSION"
         ),
     )
     demo_max_lots_per_symbol: int = Field(
@@ -163,7 +163,7 @@ class Settings(BaseSettings):
         ge=1,
         le=10000,
         validation_alias=AliasChoices(
-            "DEMO_MAX_LOTS_PER_SYMBOL", "ZIFANG_DEMO_MAX_LOTS_PER_SYMBOL"
+            "DEMO_MAX_LOTS_PER_SYMBOL", "KONGMING_DEMO_MAX_LOTS_PER_SYMBOL"
         ),
     )
     demo_max_orders_per_session: int = Field(
@@ -171,19 +171,19 @@ class Settings(BaseSettings):
         ge=1,
         le=10000,
         validation_alias=AliasChoices(
-            "DEMO_MAX_ORDERS_PER_SESSION", "ZIFANG_DEMO_MAX_ORDERS_PER_SESSION"
+            "DEMO_MAX_ORDERS_PER_SESSION", "KONGMING_DEMO_MAX_ORDERS_PER_SESSION"
         ),
     )
     rate_limit_enabled: bool = Field(
         default=True,
-        validation_alias=AliasChoices("RATE_LIMIT_ENABLED", "ZIFANG_RATE_LIMIT_ENABLED"),
+        validation_alias=AliasChoices("RATE_LIMIT_ENABLED", "KONGMING_RATE_LIMIT_ENABLED"),
     )
     rate_limit_window_seconds: int = Field(
         default=60,
         ge=1,
         le=3600,
         validation_alias=AliasChoices(
-            "RATE_LIMIT_WINDOW_SECONDS", "ZIFANG_RATE_LIMIT_WINDOW_SECONDS"
+            "RATE_LIMIT_WINDOW_SECONDS", "KONGMING_RATE_LIMIT_WINDOW_SECONDS"
         ),
     )
     rate_limit_api_per_window: int = Field(
@@ -191,7 +191,7 @@ class Settings(BaseSettings):
         ge=1,
         le=100000,
         validation_alias=AliasChoices(
-            "RATE_LIMIT_API_PER_WINDOW", "ZIFANG_RATE_LIMIT_API_PER_WINDOW"
+            "RATE_LIMIT_API_PER_WINDOW", "KONGMING_RATE_LIMIT_API_PER_WINDOW"
         ),
     )
     rate_limit_demo_session_per_window: int = Field(
@@ -199,7 +199,7 @@ class Settings(BaseSettings):
         ge=1,
         le=10000,
         validation_alias=AliasChoices(
-            "RATE_LIMIT_DEMO_SESSION_PER_WINDOW", "ZIFANG_RATE_LIMIT_DEMO_SESSION_PER_WINDOW"
+            "RATE_LIMIT_DEMO_SESSION_PER_WINDOW", "KONGMING_RATE_LIMIT_DEMO_SESSION_PER_WINDOW"
         ),
     )
     rate_limit_market_per_window: int = Field(
@@ -207,7 +207,7 @@ class Settings(BaseSettings):
         ge=1,
         le=10000,
         validation_alias=AliasChoices(
-            "RATE_LIMIT_MARKET_PER_WINDOW", "ZIFANG_RATE_LIMIT_MARKET_PER_WINDOW"
+            "RATE_LIMIT_MARKET_PER_WINDOW", "KONGMING_RATE_LIMIT_MARKET_PER_WINDOW"
         ),
     )
     rate_limit_market_per_day: int = Field(
@@ -215,7 +215,7 @@ class Settings(BaseSettings):
         ge=1,
         le=100000,
         validation_alias=AliasChoices(
-            "RATE_LIMIT_MARKET_PER_DAY", "ZIFANG_RATE_LIMIT_MARKET_PER_DAY"
+            "RATE_LIMIT_MARKET_PER_DAY", "KONGMING_RATE_LIMIT_MARKET_PER_DAY"
         ),
     )
     market_upstream_cooldown_seconds: int = Field(
@@ -223,16 +223,16 @@ class Settings(BaseSettings):
         ge=0,
         le=86400,
         validation_alias=AliasChoices(
-            "MARKET_UPSTREAM_COOLDOWN_SECONDS", "ZIFANG_MARKET_UPSTREAM_COOLDOWN_SECONDS"
+            "MARKET_UPSTREAM_COOLDOWN_SECONDS", "KONGMING_MARKET_UPSTREAM_COOLDOWN_SECONDS"
         ),
     )
     cors_origins: Annotated[tuple[str, ...], NoDecode] = Field(
         default=(),
-        validation_alias=AliasChoices("CORS_ORIGINS", "ZIFANG_CORS_ORIGINS"),
+        validation_alias=AliasChoices("CORS_ORIGINS", "KONGMING_CORS_ORIGINS"),
     )
     static_dir: Path | None = Field(
         default=None,
-        validation_alias=AliasChoices("STATIC_DIR", "ZIFANG_STATIC_DIR"),
+        validation_alias=AliasChoices("STATIC_DIR", "KONGMING_STATIC_DIR"),
     )
 
     @field_validator("env", "app_mode", mode="before")
