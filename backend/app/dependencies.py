@@ -96,11 +96,13 @@ def get_holdings_repo(
     session_id: str = Depends(get_session_id),
 ) -> HoldingsRepository:
     session_factory = cast(sessionmaker[Session], request.app.state.db_session_factory)
+    clock = cast(Clock, request.app.state.clock)
     settings = get_settings(request)
     is_demo = settings.app_mode == "demo"
     return SqlAlchemyHoldingsStore(
         session_factory,
         session_id=session_id,
+        clock=clock,
         max_symbols=settings.demo_max_symbols_per_session if is_demo else None,
         max_lots_per_symbol=settings.demo_max_lots_per_symbol if is_demo else None,
     )

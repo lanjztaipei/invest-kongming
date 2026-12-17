@@ -41,6 +41,7 @@ class OrderDraftRequest(BaseModel):
     parent_order_id: str | None = None
     client_ref: str | None = None
     parent_client_ref: str | None = None
+    estimated_fee: DecimalInput | None = None
 
 
 class OrderPreviewRequest(BaseModel):
@@ -62,12 +63,14 @@ class OrderPreviewItemSchema(BaseModel):
     outside_rth: bool
     reference_price: str
     estimated_notional: str
+    estimated_fee: str
     warnings: list[WarningSchema]
 
 
 class OrderPreviewResponse(BaseModel):
     previews: list[OrderPreviewItemSchema]
     total_estimated_notional: str
+    total_estimated_fee: str
 
 
 class QueueOrdersRequest(BaseModel):
@@ -91,6 +94,7 @@ class RejectOrderRequest(BaseModel):
 class SimulateFillRequest(BaseModel):
     filled_price: DecimalInput | None = None
     filled_shares: StrictIntInput | None = None
+    actual_fee: DecimalInput | None = None
 
 
 class OrderResponse(BaseModel):
@@ -113,9 +117,11 @@ class OrderResponse(BaseModel):
     trail_pct: str | None = None
     outside_rth: bool
     estimated_notional: str | None = None
+    estimated_fee: str | None = None
     status: OrderStatus
     filled_price: str | None = None
     filled_shares: int | None = None
+    actual_fee: str | None = None
     rejection_reason: str | None = None
     created_at: str
     reviewed_at: str | None = None

@@ -76,7 +76,7 @@ def _truncate_all_tables(engine: Engine) -> None:
     with engine.begin() as conn:
         conn.execute(
             text(
-                "TRUNCATE TABLE order_submissions, orders, holding_lots, "
+                "TRUNCATE TABLE order_submissions, orders, settlement_records, holding_lots, "
                 "holdings, demo_sessions, atr_cache CASCADE"
             )
         )

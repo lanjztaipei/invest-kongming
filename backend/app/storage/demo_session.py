@@ -8,19 +8,22 @@ import threading
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Final, Protocol
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.core.decimal_utils import ZERO, round_price
+from app.core.fees import FEE_PRESET_DEFAULTS, FeePreset, compute_fee_drag_pct
 from app.db.models import (
     DemoSessionModel,
     HoldingLotModel,
     HoldingModel,
     OrderModel,
     OrderSubmissionModel,
+    SettlementRecordModel,
 )
 from app.providers.base import Clock
 from app.storage.holdings_store import DEFAULT_SESSION_ID, AtrSource, LotType
@@ -34,6 +37,21 @@ class SeedLot:
     type: LotType
     price: Decimal
     shares: int
+    buy_fee: Decimal = ZERO
+    filled_at: str | None = None
+    note: str | None = None
+
+
+@dataclass(frozen=True)
+class SeedSettlement:
+    entry_price: Decimal
+    exit_price: Decimal
+    shares: int
+    sell_shares: int
+    retain_shares: int
+    buy_fee: Decimal
+    sell_fee: Decimal
+    settled_at: datetime
     filled_at: str | None = None
     note: str | None = None
 
@@ -56,6 +74,9 @@ class SeedHolding:
     atr_source: AtrSource
     atr_date: str
     lots: tuple[SeedLot, ...]
+    fee_preset: FeePreset = "ibkr_tiered"
+    realized_fees: Decimal = ZERO
+    settlements: tuple[SeedSettlement, ...] = ()
 
 
 DEMO_HOLDING_SEEDS: Final[tuple[SeedHolding, ...]] = (
@@ -70,7 +91,9 @@ DEMO_HOLDING_SEEDS: Final[tuple[SeedHolding, ...]] = (
         take_profit_atr_mult=Decimal("0.5"),
         max_depth_atr_mult=Decimal("6"),
         realized_profit=Decimal("485.60"),
+        realized_fees=Decimal("1.40"),
         base_profit_pool=Decimal("145.68"),
+        fee_preset="ibkr_tiered",
         atr_14_pct=Decimal("0.018500"),
         atr_50_pct=Decimal("0.017200"),
         atr_source="fetched",
@@ -80,6 +103,7 @@ DEMO_HOLDING_SEEDS: Final[tuple[SeedHolding, ...]] = (
                 type="base",
                 price=Decimal("228.50"),
                 shares=26,
+                buy_fee=Decimal("0.35"),
                 filled_at="2026-10-15",
                 note="初始底倉",
             ),
@@ -87,6 +111,7 @@ DEMO_HOLDING_SEEDS: Final[tuple[SeedHolding, ...]] = (
                 type="grid",
                 price=Decimal("225.96"),
                 shares=10,
+                buy_fee=Decimal("0.35"),
                 filled_at="2026-10-28",
                 note="第 1 層加碼",
             ),
@@ -94,8 +119,35 @@ DEMO_HOLDING_SEEDS: Final[tuple[SeedHolding, ...]] = (
                 type="grid",
                 price=Decimal("223.45"),
                 shares=11,
+                buy_fee=Decimal("0.35"),
                 filled_at="2026-11-12",
                 note="第 2 層加碼",
+            ),
+        ),
+        settlements=(
+            SeedSettlement(
+                entry_price=Decimal("224.00"),
+                exit_price=Decimal("244.30"),
+                shares=12,
+                sell_shares=11,
+                retain_shares=1,
+                buy_fee=Decimal("0.35"),
+                sell_fee=Decimal("0.35"),
+                filled_at="2026-10-18",
+                settled_at=datetime(2026, 10, 25, 15, 30, tzinfo=UTC),
+                note="第 1 波停利結算",
+            ),
+            SeedSettlement(
+                entry_price=Decimal("226.00"),
+                exit_price=Decimal("250.20"),
+                shares=10,
+                sell_shares=10,
+                retain_shares=0,
+                buy_fee=Decimal("0.35"),
+                sell_fee=Decimal("0.35"),
+                filled_at="2026-11-01",
+                settled_at=datetime(2026, 11, 10, 16, 15, tzinfo=UTC),
+                note="第 2 波停利結算",
             ),
         ),
     ),
@@ -110,7 +162,9 @@ DEMO_HOLDING_SEEDS: Final[tuple[SeedHolding, ...]] = (
         take_profit_atr_mult=Decimal("0.5"),
         max_depth_atr_mult=Decimal("6"),
         realized_profit=Decimal("210.00"),
+        realized_fees=Decimal("0.70"),
         base_profit_pool=Decimal("63.00"),
+        fee_preset="ibkr_tiered",
         atr_14_pct=Decimal("0.022100"),
         atr_50_pct=Decimal("0.020800"),
         atr_source="fetched",
@@ -120,6 +174,7 @@ DEMO_HOLDING_SEEDS: Final[tuple[SeedHolding, ...]] = (
                 type="base",
                 price=Decimal("176.40"),
                 shares=30,
+                buy_fee=Decimal("0.35"),
                 filled_at="2026-10-20",
                 note="初始底倉",
             ),
@@ -127,8 +182,23 @@ DEMO_HOLDING_SEEDS: Final[tuple[SeedHolding, ...]] = (
                 type="grid",
                 price=Decimal("174.06"),
                 shares=12,
+                buy_fee=Decimal("0.35"),
                 filled_at="2026-11-05",
                 note="第 1 層加碼",
+            ),
+        ),
+        settlements=(
+            SeedSettlement(
+                entry_price=Decimal("172.00"),
+                exit_price=Decimal("186.00"),
+                shares=15,
+                sell_shares=15,
+                retain_shares=0,
+                buy_fee=Decimal("0.35"),
+                sell_fee=Decimal("0.35"),
+                filled_at="2026-10-24",
+                settled_at=datetime(2026, 11, 2, 14, 45, tzinfo=UTC),
+                note="第 1 波停利結算",
             ),
         ),
     ),
@@ -143,7 +213,9 @@ DEMO_HOLDING_SEEDS: Final[tuple[SeedHolding, ...]] = (
         take_profit_atr_mult=Decimal("0.5"),
         max_depth_atr_mult=Decimal("6"),
         realized_profit=Decimal("0.00"),
+        realized_fees=Decimal("0.00"),
         base_profit_pool=Decimal("0.00"),
+        fee_preset="ibkr_fixed",
         atr_14_pct=Decimal("0.016800"),
         atr_50_pct=Decimal("0.016200"),
         atr_source="fetched",
@@ -153,6 +225,7 @@ DEMO_HOLDING_SEEDS: Final[tuple[SeedHolding, ...]] = (
                 type="base",
                 price=Decimal("418.00"),
                 shares=17,
+                buy_fee=Decimal("1.00"),
                 filled_at="2026-11-18",
                 note="初始底倉",
             ),
@@ -169,7 +242,9 @@ DEMO_HOLDING_SEEDS: Final[tuple[SeedHolding, ...]] = (
         take_profit_atr_mult=Decimal("0.5"),
         max_depth_atr_mult=Decimal("6"),
         realized_profit=Decimal("1120.50"),
+        realized_fees=Decimal("1.40"),
         base_profit_pool=Decimal("196.15"),
+        fee_preset="ibkr_tiered",
         atr_14_pct=Decimal("0.039500"),
         atr_50_pct=Decimal("0.036800"),
         atr_source="fetched",
@@ -179,6 +254,7 @@ DEMO_HOLDING_SEEDS: Final[tuple[SeedHolding, ...]] = (
                 type="base",
                 price=Decimal("142.00"),
                 shares=63,
+                buy_fee=Decimal("0.35"),
                 filled_at="2026-10-08",
                 note="初始底倉",
             ),
@@ -186,6 +262,7 @@ DEMO_HOLDING_SEEDS: Final[tuple[SeedHolding, ...]] = (
                 type="grid",
                 price=Decimal("138.63"),
                 shares=22,
+                buy_fee=Decimal("0.35"),
                 filled_at="2026-10-22",
                 note="第 1 層加碼",
             ),
@@ -193,8 +270,35 @@ DEMO_HOLDING_SEEDS: Final[tuple[SeedHolding, ...]] = (
                 type="grid",
                 price=Decimal("135.34"),
                 shares=24,
+                buy_fee=Decimal("0.35"),
                 filled_at="2026-11-08",
                 note="第 2 層加碼",
+            ),
+        ),
+        settlements=(
+            SeedSettlement(
+                entry_price=Decimal("134.00"),
+                exit_price=Decimal("154.50"),
+                shares=25,
+                sell_shares=24,
+                retain_shares=1,
+                buy_fee=Decimal("0.35"),
+                sell_fee=Decimal("0.35"),
+                filled_at="2026-10-12",
+                settled_at=datetime(2026, 10, 19, 18, 20, tzinfo=UTC),
+                note="第 1 波停利結算",
+            ),
+            SeedSettlement(
+                entry_price=Decimal("136.00"),
+                exit_price=Decimal("166.40"),
+                shares=20,
+                sell_shares=19,
+                retain_shares=1,
+                buy_fee=Decimal("0.35"),
+                sell_fee=Decimal("0.35"),
+                filled_at="2026-10-29",
+                settled_at=datetime(2026, 11, 6, 19, 5, tzinfo=UTC),
+                note="第 2 波停利結算",
             ),
         ),
     ),
@@ -209,7 +313,9 @@ DEMO_HOLDING_SEEDS: Final[tuple[SeedHolding, ...]] = (
         take_profit_atr_mult=Decimal("0.5"),
         max_depth_atr_mult=Decimal("6"),
         realized_profit=Decimal("95.20"),
+        realized_fees=Decimal("0.70"),
         base_profit_pool=Decimal("33.32"),
+        fee_preset="ibkr_tiered",
         atr_14_pct=Decimal("0.011200"),
         atr_50_pct=Decimal("0.010500"),
         atr_source="fetched",
@@ -219,6 +325,7 @@ DEMO_HOLDING_SEEDS: Final[tuple[SeedHolding, ...]] = (
                 type="base",
                 price=Decimal("52.40"),
                 shares=100,
+                buy_fee=Decimal("0.35"),
                 filled_at="2026-10-12",
                 note="初始底倉",
             ),
@@ -226,8 +333,23 @@ DEMO_HOLDING_SEEDS: Final[tuple[SeedHolding, ...]] = (
                 type="grid",
                 price=Decimal("52.05"),
                 shares=35,
+                buy_fee=Decimal("0.35"),
                 filled_at="2026-11-01",
                 note="第 1 層加碼",
+            ),
+        ),
+        settlements=(
+            SeedSettlement(
+                entry_price=Decimal("51.80"),
+                exit_price=Decimal("54.18"),
+                shares=40,
+                sell_shares=40,
+                retain_shares=0,
+                buy_fee=Decimal("0.35"),
+                sell_fee=Decimal("0.35"),
+                filled_at="2026-10-18",
+                settled_at=datetime(2026, 10, 30, 15, 0, tzinfo=UTC),
+                note="第 1 波停利結算",
             ),
         ),
     ),
@@ -300,6 +422,9 @@ class SqlAlchemyDemoSessionManager:
             delete(OrderSubmissionModel).where(OrderSubmissionModel.session_id.in_(safe_ids))
         )
         db.execute(delete(OrderModel).where(OrderModel.session_id.in_(safe_ids)))
+        db.execute(
+            delete(SettlementRecordModel).where(SettlementRecordModel.session_id.in_(safe_ids))
+        )
         db.execute(delete(HoldingModel).where(HoldingModel.session_id.in_(safe_ids)))
         db.execute(delete(DemoSessionModel).where(DemoSessionModel.session_id.in_(safe_ids)))
         return len(safe_ids)
@@ -309,10 +434,14 @@ class SqlAlchemyDemoSessionManager:
             delete(OrderSubmissionModel).where(OrderSubmissionModel.session_id == session_id)
         )
         db.execute(delete(OrderModel).where(OrderModel.session_id == session_id))
+        db.execute(
+            delete(SettlementRecordModel).where(SettlementRecordModel.session_id == session_id)
+        )
         db.execute(delete(HoldingModel).where(HoldingModel.session_id == session_id))
 
     def _seed_holdings(self, db: Session, session_id: str, now: datetime) -> None:
         for seed in DEMO_HOLDING_SEEDS:
+            fee_defaults = FEE_PRESET_DEFAULTS[seed.fee_preset]
             holding = HoldingModel(
                 id=str(uuid.uuid4()),
                 session_id=session_id,
@@ -326,7 +455,13 @@ class SqlAlchemyDemoSessionManager:
                 take_profit_atr_mult=seed.take_profit_atr_mult,
                 max_depth_atr_mult=seed.max_depth_atr_mult,
                 realized_profit=seed.realized_profit,
+                realized_fees=seed.realized_fees,
                 base_profit_pool=seed.base_profit_pool,
+                fee_preset=fee_defaults.preset,
+                fee_per_share=fee_defaults.per_share,
+                fee_rate_pct=fee_defaults.rate_pct,
+                fee_min=fee_defaults.min_fee,
+                fee_max_pct=fee_defaults.max_pct,
                 atr_14_pct=seed.atr_14_pct,
                 atr_50_pct=seed.atr_50_pct,
                 atr_source=seed.atr_source,
@@ -342,11 +477,43 @@ class SqlAlchemyDemoSessionManager:
                         type=lot.type,
                         price=lot.price,
                         shares=lot.shares,
+                        buy_fee=lot.buy_fee,
                         filled_at=lot.filled_at,
                         note=lot.note,
                         sort_order=idx,
                         created_at=now,
                         updated_at=now,
+                    )
+                )
+            for item in seed.settlements:
+                gross_gain = round_price(
+                    Decimal(item.shares) * (item.exit_price - item.entry_price)
+                )
+                total_fee = round_price(item.buy_fee + item.sell_fee)
+                net_gain = round_price(gross_gain - total_fee)
+                holding.settlements.append(
+                    SettlementRecordModel(
+                        id=str(uuid.uuid4()),
+                        session_id=session_id,
+                        symbol=seed.symbol,
+                        source_lot_id=None,
+                        entry_price=item.entry_price,
+                        exit_price=item.exit_price,
+                        shares=item.shares,
+                        sell_shares=item.sell_shares,
+                        retain_shares=item.retain_shares,
+                        gross_gain=gross_gain,
+                        buy_fee=item.buy_fee,
+                        sell_fee=item.sell_fee,
+                        total_fee=total_fee,
+                        net_gain=net_gain,
+                        fee_drag_pct=compute_fee_drag_pct(
+                            total_fee=total_fee,
+                            gross_profit=gross_gain,
+                        ),
+                        filled_at=item.filled_at,
+                        settled_at=item.settled_at,
+                        note=item.note,
                     )
                 )
             db.add(holding)

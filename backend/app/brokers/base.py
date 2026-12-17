@@ -10,6 +10,7 @@ from typing import Final, Literal, Protocol
 
 from app.core.decimal_utils import ONE, ZERO, round_price, round_ratio
 from app.core.errors import ValidationError
+from app.core.fees import validate_fee_amount
 from app.core.strategy import WarningItem, validate_symbol
 
 BrokerName = Literal["mock", "ibkr"]
@@ -96,6 +97,7 @@ class OrderDraft:
     parent_order_id: str | None = None
     client_ref: str | None = None
     parent_client_ref: str | None = None
+    estimated_fee: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -119,6 +121,7 @@ class NormalizedOrderDraft:
     reference_price: Decimal
     estimated_notional: Decimal
     warnings: tuple[WarningItem, ...]
+    estimated_fee: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -138,6 +141,7 @@ class OrderPreview:
     reference_price: Decimal
     estimated_notional: Decimal
     warnings: tuple[WarningItem, ...]
+    estimated_fee: Decimal = ZERO
 
 
 @dataclass(frozen=True)
@@ -171,6 +175,8 @@ class StoredOrder:
     filled_at: datetime | None
     cancelled_at: datetime | None
     updated_at: datetime
+    estimated_fee: Decimal | None = None
+    actual_fee: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -237,6 +243,11 @@ def normalize_order_draft(draft: OrderDraft) -> NormalizedOrderDraft:
     stop_price = _validate_optional_positive_price(draft.stop_price, "stop_price")
     limit_price = _validate_optional_positive_price(draft.limit_price, "limit_price")
     trail_pct = _validate_optional_trail_pct(draft.trail_pct)
+    estimated_fee = (
+        validate_fee_amount(draft.estimated_fee, "estimated_fee")
+        if draft.estimated_fee is not None
+        else None
+    )
 
     client_ref = _clean_optional_token(draft.client_ref, "client_ref", max_len=64)
     parent_client_ref = _clean_optional_token(
@@ -311,6 +322,7 @@ def normalize_order_draft(draft: OrderDraft) -> NormalizedOrderDraft:
         reference_price=reference_price,
         estimated_notional=estimated_notional,
         warnings=tuple(warnings),
+        estimated_fee=estimated_fee,
     )
 
 
@@ -395,6 +407,7 @@ class BrokerAdapter(Protocol):
         *,
         filled_price: Decimal | None = None,
         filled_shares: int | None = None,
+        actual_fee: Decimal | None = None,
     ) -> StoredOrder: ...
 
     async def simulate_cancel(self, order_id: str) -> StoredOrder: ...
