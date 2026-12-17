@@ -108,6 +108,14 @@ def upgrade() -> None:
         "holdings",
         "fee_max_pct IS NULL OR (fee_max_pct > 0 AND fee_max_pct <= 1)",
     )
+    for col_name in (
+        "realized_fees",
+        "fee_preset",
+        "fee_per_share",
+        "fee_rate_pct",
+        "fee_min",
+    ):
+        op.alter_column("holdings", col_name, server_default=None)
 
     # 2. holding_lots: buy_fee
     op.add_column(
@@ -124,6 +132,7 @@ def upgrade() -> None:
         "holding_lots",
         "buy_fee >= 0",
     )
+    op.alter_column("holding_lots", "buy_fee", server_default=None)
 
     # 3. orders: estimated_fee & actual_fee
     op.add_column(
