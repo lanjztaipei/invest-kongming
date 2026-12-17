@@ -18,6 +18,14 @@ from app.core.decimal_utils import (
     round_trail_pct,
 )
 from app.core.errors import ValidationError
+from app.core.fees import (
+    FeeSchedule,
+    compute_fee_drag_pct,
+    estimate_order_fee,
+    is_high_fee_drag,
+    validate_fee_amount,
+    validate_fee_schedule,
+)
 
 SYMBOL_PATTERN = re.compile(r"^[A-Z0-9.\-]{1,10}$")
 
@@ -28,6 +36,7 @@ WARNING_MESSAGES: dict[str, str] = {
     "NO_POSITION": "目前無持股部位（底倉股數為 0），無法計算未來加碼網格。",
     "BUDGET_EXHAUSTED": "目前已投入資金已達或超過有效總預算，無法產生未來加碼網格。",
     "GRID_FULL": "已成交網格層數已達上限，無剩餘可掛單網格層數。",
+    "HIGH_FEE_DRAG": "部分網格預估手續費侵蝕率超過 15% 或導致負淨利，建議調整單層預算、費率方案或停利間距。",
 }
 
 
@@ -45,6 +54,7 @@ class HoldingLotInput:
     id: str | None = None
     filled_at: str | None = None
     note: str | None = None
+    buy_fee: Decimal = ZERO
 
 
 @dataclass(frozen=True)
@@ -61,7 +71,9 @@ class StrategyInput:
     take_profit_atr_mult: Decimal = Decimal("0.5")
     max_depth_atr_mult: Decimal = Decimal("6")
     realized_profit: Decimal = ZERO
+    realized_fees: Decimal = ZERO
     base_profit_pool: Decimal = ZERO
+    fee_schedule: FeeSchedule = field(default_factory=FeeSchedule)
     holdings: tuple[HoldingLotInput, ...] = field(default_factory=tuple)
     current_price: Decimal | None = None
 
@@ -91,6 +103,10 @@ class ComputedLot:
     retain_shares: int
     sell_shares: int
     reverse_buy: ReverseBuyOrder | None
+    buy_fee: Decimal = ZERO
+    estimated_sell_fee: Decimal | None = None
+    expected_net_profit: Decimal | None = None
+    fee_drag_pct: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -101,6 +117,9 @@ class ReverseSellOrder:
     projected_base_pool: Decimal
     retain_shares: int
     sell_shares: int
+    estimated_sell_fee: Decimal = ZERO
+    expected_net_profit: Decimal = ZERO
+    fee_drag_pct: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -115,6 +134,7 @@ class FutureGridLevel:
     take_profit_price: Decimal
     breached: bool | None
     reverse_sell: ReverseSellOrder
+    estimated_buy_fee: Decimal = ZERO
 
 
 @dataclass(frozen=True)
@@ -145,6 +165,11 @@ class StrategyDashboard:
     remaining_coverage_pct: Decimal
     anchor_price: Decimal | None
     warnings: tuple[WarningItem, ...]
+    realized_fees: Decimal = ZERO
+    open_buy_fees: Decimal = ZERO
+    total_fees_paid: Decimal = ZERO
+    net_realized_profit: Decimal = ZERO
+    realized_fee_drag_pct: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -158,6 +183,7 @@ class StrategyResult:
     dashboard: StrategyDashboard
     holdings: tuple[ComputedLot, ...]
     future_grid: tuple[FutureGridLevel, ...]
+    fee_schedule: FeeSchedule = field(default_factory=FeeSchedule)
 
 
 @dataclass(frozen=True)
@@ -169,6 +195,13 @@ class SettlementCalculation:
     new_base_profit_pool: Decimal
     new_base_shares: int | None
     new_base_price: Decimal | None
+    gross_gain: Decimal = ZERO
+    buy_fee: Decimal = ZERO
+    sell_fee: Decimal = ZERO
+    total_fee: Decimal = ZERO
+    net_gain: Decimal = ZERO
+    fee_drag_pct: Decimal | None = None
+    new_realized_fees: Decimal = ZERO
 
 
 def validate_symbol(symbol: str) -> str:
@@ -198,6 +231,7 @@ def validate_core_params(
     max_depth_atr_mult: Decimal,
     realized_profit: Decimal,
     base_profit_pool: Decimal,
+    realized_fees: Decimal = ZERO,
 ) -> int:
     """Validate strategy parameters (excluding ATR) and return total_grid_levels."""
     for value, name in (
@@ -210,6 +244,7 @@ def validate_core_params(
         (take_profit_atr_mult, "take_profit_atr_mult"),
         (max_depth_atr_mult, "max_depth_atr_mult"),
         (realized_profit, "realized_profit"),
+        (realized_fees, "realized_fees"),
         (base_profit_pool, "base_profit_pool"),
     ):
         _ensure_finite(value, name)
@@ -232,6 +267,8 @@ def validate_core_params(
         raise ValidationError("max_depth_atr_mult 必須大於 0")
     if realized_profit < ZERO:
         raise ValidationError("realized_profit 必須大於或等於 0")
+    if realized_fees < ZERO:
+        raise ValidationError("realized_fees 必須大於或等於 0")
     if base_profit_pool < ZERO:
         raise ValidationError("base_profit_pool 必須大於或等於 0")
 
@@ -270,7 +307,13 @@ def validate_atr_params(
     return effective_atr_pct, grid_step_pct
 
 
-def validate_lot_fields(lot_type: str, price: Decimal, shares: int) -> None:
+def validate_lot_fields(
+    lot_type: str,
+    price: Decimal,
+    shares: int,
+    *,
+    buy_fee: Decimal = ZERO,
+) -> None:
     """Validate a single holding lot."""
     if lot_type not in ("base", "grid"):
         raise ValidationError("lot.type 只能為 'base' 或 'grid'")
@@ -279,13 +322,14 @@ def validate_lot_fields(lot_type: str, price: Decimal, shares: int) -> None:
         raise ValidationError("lot.price 必須大於 0")
     if isinstance(shares, bool) or not isinstance(shares, int) or shares < 1:
         raise ValidationError("lot.shares 必須為 >= 1 的整數")
+    validate_fee_amount(buy_fee, "lot.buy_fee")
 
 
 def validate_holdings_list(holdings: Sequence[HoldingLotInput]) -> None:
     """Validate all holdings lots and ensure at most one base lot."""
     base_count = 0
     for lot in holdings:
-        validate_lot_fields(lot.type, lot.price, lot.shares)
+        validate_lot_fields(lot.type, lot.price, lot.shares, buy_fee=lot.buy_fee)
         if lot.type == "base":
             base_count += 1
             if base_count > 1:
@@ -298,16 +342,84 @@ def compute_initial_base_shares(
     realized_profit: Decimal,
     base_ratio: Decimal,
     initial_price: Decimal,
+    realized_fees: Decimal = ZERO,
+    fee_schedule: FeeSchedule | None = None,
 ) -> int:
-    """Compute initial_base_shares = floor((budget + realized_profit) * base_ratio / initial_price)."""
+    """Compute initial base shares respecting Scheme A cash availability and optional buy fee."""
+    schedule = FeeSchedule() if fee_schedule is None else validate_fee_schedule(fee_schedule)
     with decimal_context():
-        effective_budget = budget + realized_profit
-        return floor_int((effective_budget * base_ratio) / initial_price)
+        available_budget = budget + realized_profit - realized_fees
+        if available_budget <= ZERO:
+            return 0
+        shares = max(0, floor_int((available_budget * base_ratio) / initial_price))
+        if not schedule.is_zero:
+            while shares > 0:
+                est_fee = estimate_order_fee(shares=shares, price=initial_price, schedule=schedule)
+                if Decimal(shares) * initial_price + est_fee <= available_budget:
+                    break
+                shares -= 1
+        return shares
+
+
+def _solve_grid_exit_retention(
+    *,
+    lot_shares: int,
+    expected_profit: Decimal,
+    estimated_exit_price: Decimal,
+    buy_fee: Decimal,
+    running_pool: Decimal,
+    base_ratio: Decimal,
+    fee_schedule: FeeSchedule,
+) -> tuple[int, int, Decimal, Decimal, Decimal]:
+    """Solve retain/sell split and estimated sell fee with 1-step fixed-point refinement.
+
+    Returns `(retain_shares, sell_shares, estimated_sell_fee, expected_net_profit, next_pool)`.
+    """
+    if lot_shares <= 0 or estimated_exit_price <= ZERO:
+        return 0, lot_shares, Decimal("0.00"), expected_profit - buy_fee, running_pool
+
+    sell_shares = lot_shares
+    retain_shares = 0
+    estimated_sell_fee = Decimal("0.00")
+    expected_net_profit = expected_profit - buy_fee
+    available_base_pool = running_pool
+
+    for _ in range(2):
+        estimated_sell_fee = estimate_order_fee(
+            shares=sell_shares,
+            price=estimated_exit_price,
+            schedule=fee_schedule,
+        )
+        expected_net_profit = expected_profit - buy_fee - estimated_sell_fee
+        pool_addition = expected_net_profit * base_ratio if expected_net_profit > ZERO else ZERO
+        available_base_pool = running_pool + pool_addition
+        new_retain_shares = min(
+            lot_shares,
+            max(0, floor_int(available_base_pool / estimated_exit_price)),
+        )
+        new_sell_shares = lot_shares - new_retain_shares
+        retain_shares = new_retain_shares
+        if new_sell_shares == sell_shares:
+            break
+        sell_shares = new_sell_shares
+    else:
+        estimated_sell_fee = estimate_order_fee(
+            shares=sell_shares,
+            price=estimated_exit_price,
+            schedule=fee_schedule,
+        )
+        expected_net_profit = expected_profit - buy_fee - estimated_sell_fee
+        pool_addition = expected_net_profit * base_ratio if expected_net_profit > ZERO else ZERO
+        available_base_pool = running_pool + pool_addition
+
+    next_pool = available_base_pool - Decimal(retain_shares) * estimated_exit_price
+    return retain_shares, sell_shares, estimated_sell_fee, expected_net_profit, next_pool
 
 
 def compute_strategy(strategy_input: StrategyInput) -> StrategyResult:
-    """Execute the pure VAG Grid strategy calculation."""
+    """Execute the pure VAG Grid strategy calculation (with Scheme A strict cashflow fees)."""
     symbol = validate_symbol(strategy_input.symbol)
+    fee_schedule = validate_fee_schedule(strategy_input.fee_schedule)
     total_grid_levels = validate_core_params(
         budget=strategy_input.budget,
         initial_price=strategy_input.initial_price,
@@ -318,6 +430,7 @@ def compute_strategy(strategy_input: StrategyInput) -> StrategyResult:
         take_profit_atr_mult=strategy_input.take_profit_atr_mult,
         max_depth_atr_mult=strategy_input.max_depth_atr_mult,
         realized_profit=strategy_input.realized_profit,
+        realized_fees=strategy_input.realized_fees,
         base_profit_pool=strategy_input.base_profit_pool,
     )
     effective_atr_pct, grid_step_pct = validate_atr_params(
@@ -332,7 +445,6 @@ def compute_strategy(strategy_input: StrategyInput) -> StrategyResult:
     validate_holdings_list(strategy_input.holdings)
 
     with decimal_context():
-        effective_budget = strategy_input.budget + strategy_input.realized_profit
         trail_buffer_pct = round_trail_pct(
             strategy_input.trail_buffer_atr_mult * strategy_input.atr_14_pct
         )
@@ -345,10 +457,25 @@ def compute_strategy(strategy_input: StrategyInput) -> StrategyResult:
         # Mode and anchor (fixed to initial_price whenever a position exists)
         if len(strategy_input.holdings) == 0:
             mode: Literal["new", "rebalance"] = "new"
-            computed_base_shares = floor_int(
-                (effective_budget * strategy_input.base_ratio) / strategy_input.initial_price
+            computed_base_shares = compute_initial_base_shares(
+                budget=strategy_input.budget,
+                realized_profit=strategy_input.realized_profit,
+                realized_fees=strategy_input.realized_fees,
+                base_ratio=strategy_input.base_ratio,
+                initial_price=strategy_input.initial_price,
+                fee_schedule=fee_schedule,
             )
             initial_base_shares: int | None = computed_base_shares
+            estimated_base_buy_fee = (
+                estimate_order_fee(
+                    shares=computed_base_shares,
+                    price=strategy_input.initial_price,
+                    schedule=fee_schedule,
+                )
+                if computed_base_shares > 0
+                else Decimal("0.00")
+            )
+            open_buy_fees = estimated_base_buy_fee
             invested_capital = Decimal(computed_base_shares) * strategy_input.initial_price
             anchor_price: Decimal | None = (
                 strategy_input.initial_price if computed_base_shares > 0 else None
@@ -363,6 +490,7 @@ def compute_strategy(strategy_input: StrategyInput) -> StrategyResult:
                         shares=computed_base_shares,
                         filled_at=None,
                         note=None,
+                        buy_fee=estimated_base_buy_fee,
                     )
                 ]
                 if computed_base_shares > 0
@@ -371,12 +499,21 @@ def compute_strategy(strategy_input: StrategyInput) -> StrategyResult:
         else:
             mode = "rebalance"
             initial_base_shares = None
+            open_buy_fees = sum((lot.buy_fee for lot in strategy_input.holdings), ZERO)
             invested_capital = sum(
                 (lot.price * Decimal(lot.shares) for lot in strategy_input.holdings), ZERO
             )
             anchor_price = strategy_input.initial_price
             filled_grid_count = sum(1 for lot in strategy_input.holdings if lot.type == "grid")
             effective_lots = list(strategy_input.holdings)
+
+        total_fees_paid = strategy_input.realized_fees + open_buy_fees
+        effective_budget = strategy_input.budget + strategy_input.realized_profit - total_fees_paid
+        net_realized_profit = strategy_input.realized_profit - strategy_input.realized_fees
+        realized_fee_drag_pct = compute_fee_drag_pct(
+            total_fee=strategy_input.realized_fees,
+            gross_profit=strategy_input.realized_profit,
+        )
 
         buy_slippage_factor = ONE + trail_buffer_pct
         buy_stop_limit_factor = ONE + stop_limit_slippage_pct
@@ -407,12 +544,17 @@ def compute_strategy(strategy_input: StrategyInput) -> StrategyResult:
                     retain_shares=0,
                     sell_shares=0,
                     reverse_buy=None,
+                    buy_fee=round_price(lot.buy_fee),
+                    estimated_sell_fee=None,
+                    expected_net_profit=None,
+                    fee_drag_pct=None,
                 )
             else:
                 grid_shares += lot.shares
                 lot_take_profit_price = round_price(lot.price * (ONE + take_profit_pct))
                 grid_entries.append((lot_take_profit_price, lot_index, lot))
 
+        has_high_fee_drag = False
         running_pool = strategy_input.base_profit_pool
         for lot_take_profit_price, lot_index, lot in sorted(
             grid_entries, key=lambda item: (item[0], item[1])
@@ -424,14 +566,30 @@ def compute_strategy(strategy_input: StrategyInput) -> StrategyResult:
             )
             estimated_exit_price = lot_take_profit_price * sell_midpoint_factor
             expected_profit = Decimal(lot.shares) * (estimated_exit_price - lot.price)
-            available_base_pool = running_pool + expected_profit * strategy_input.base_ratio
-            retain_shares = (
-                min(lot.shares, max(0, floor_int(available_base_pool / estimated_exit_price)))
-                if estimated_exit_price > ZERO
-                else 0
+            lot_buy_fee = round_price(lot.buy_fee)
+            (
+                retain_shares,
+                sell_shares,
+                estimated_sell_fee,
+                expected_net_profit,
+                running_pool,
+            ) = _solve_grid_exit_retention(
+                lot_shares=lot.shares,
+                expected_profit=expected_profit,
+                estimated_exit_price=estimated_exit_price,
+                buy_fee=lot_buy_fee,
+                running_pool=running_pool,
+                base_ratio=strategy_input.base_ratio,
+                fee_schedule=fee_schedule,
             )
-            sell_shares = lot.shares - retain_shares
-            running_pool = available_base_pool - Decimal(retain_shares) * estimated_exit_price
+            lot_total_fee = lot_buy_fee + estimated_sell_fee
+            lot_fee_drag_pct = compute_fee_drag_pct(
+                total_fee=lot_total_fee,
+                gross_profit=expected_profit,
+            )
+            if is_high_fee_drag(total_fee=lot_total_fee, gross_profit=expected_profit):
+                has_high_fee_drag = True
+
             buy_trigger_price = round_price(lot_take_profit_price * (ONE - grid_step_pct))
             buy_max_price = round_price(buy_trigger_price * buy_slippage_factor)
             buy_stop_limit_price = round_price(buy_max_price * buy_stop_limit_factor)
@@ -456,6 +614,10 @@ def compute_strategy(strategy_input: StrategyInput) -> StrategyResult:
                     buy_stop_limit_price=buy_stop_limit_price,
                     shares=sell_shares,
                 ),
+                buy_fee=lot_buy_fee,
+                estimated_sell_fee=estimated_sell_fee,
+                expected_net_profit=round_price(expected_net_profit),
+                fee_drag_pct=lot_fee_drag_pct,
             )
 
         computed_lots: list[ComputedLot] = [item for item in computed_by_index if item is not None]
@@ -465,28 +627,30 @@ def compute_strategy(strategy_input: StrategyInput) -> StrategyResult:
             round_price(invested_capital / Decimal(total_shares)) if total_shares > 0 else None
         )
 
-        # Boundary checks & warnings in required order:
+        # Blocking boundary checks & warnings in required order:
         # NO_POSITION, BUDGET_EXHAUSTED, GRID_FULL
         remaining_grid_levels = total_grid_levels - filled_grid_count
-        warnings: list[WarningItem] = []
+        blocking_warnings: list[WarningItem] = []
         if invested_capital <= ZERO:
-            warnings.append(
+            blocking_warnings.append(
                 WarningItem(code="NO_POSITION", message=WARNING_MESSAGES["NO_POSITION"])
             )
-        if invested_capital >= effective_budget:
-            warnings.append(
+        if effective_budget <= ZERO or invested_capital >= effective_budget:
+            blocking_warnings.append(
                 WarningItem(
                     code="BUDGET_EXHAUSTED",
                     message=WARNING_MESSAGES["BUDGET_EXHAUSTED"],
                 )
             )
         if remaining_grid_levels <= 0:
-            warnings.append(WarningItem(code="GRID_FULL", message=WARNING_MESSAGES["GRID_FULL"]))
+            blocking_warnings.append(
+                WarningItem(code="GRID_FULL", message=WARNING_MESSAGES["GRID_FULL"])
+            )
 
         # Future grid levels: fixed coordinates level = filled_grid_count + 1 .. total_grid_levels
         future_grid: list[FutureGridLevel] = []
         capital_growth_rate: Decimal | None = None
-        if not warnings:
+        if not blocking_warnings:
             assert anchor_price is not None
             capital_growth_rate = (effective_budget / invested_capital) ** (
                 ONE / Decimal(remaining_grid_levels)
@@ -514,7 +678,25 @@ def compute_strategy(strategy_input: StrategyInput) -> StrategyResult:
                 buy_shares = (
                     max(0, floor_int(level_budget / max_unit_cost)) if max_unit_cost > ZERO else 0
                 )
-                level_expected_cost = Decimal(buy_shares) * buy_trigger_price * buy_midpoint_factor
+                estimated_buy_fee = estimate_order_fee(
+                    shares=buy_shares,
+                    price=buy_trigger_price,
+                    schedule=fee_schedule,
+                )
+                if not fee_schedule.is_zero:
+                    while buy_shares > 0:
+                        if Decimal(buy_shares) * max_unit_cost + estimated_buy_fee <= level_budget:
+                            break
+                        buy_shares -= 1
+                        estimated_buy_fee = estimate_order_fee(
+                            shares=buy_shares,
+                            price=buy_trigger_price,
+                            schedule=fee_schedule,
+                        )
+                level_expected_cost = (
+                    Decimal(buy_shares) * buy_trigger_price * buy_midpoint_factor
+                    + estimated_buy_fee
+                )
                 cumulative_expected_cost += level_expected_cost
                 cumulative_investment = round_price(invested_capital + cumulative_expected_cost)
                 level_take_profit_price = round_price(buy_trigger_price * take_profit_factor)
@@ -522,19 +704,36 @@ def compute_strategy(strategy_input: StrategyInput) -> StrategyResult:
                 level_expected_profit = Decimal(buy_shares) * (
                     estimated_exit_price - buy_trigger_price
                 )
-                available_base_pool = (
-                    strategy_input.base_profit_pool
-                    + level_expected_profit * strategy_input.base_ratio
+                (
+                    level_retain_shares,
+                    level_sell_shares,
+                    level_estimated_sell_fee,
+                    level_expected_net_profit,
+                    remaining_base_pool,
+                ) = _solve_grid_exit_retention(
+                    lot_shares=buy_shares,
+                    expected_profit=level_expected_profit,
+                    estimated_exit_price=estimated_exit_price,
+                    buy_fee=estimated_buy_fee,
+                    running_pool=strategy_input.base_profit_pool,
+                    base_ratio=strategy_input.base_ratio,
+                    fee_schedule=fee_schedule,
                 )
-                level_retain_shares = (
-                    min(buy_shares, max(0, floor_int(available_base_pool / estimated_exit_price)))
-                    if estimated_exit_price > ZERO
-                    else 0
+                level_total_fee = estimated_buy_fee + level_estimated_sell_fee
+                level_fee_drag_pct = (
+                    compute_fee_drag_pct(
+                        total_fee=level_total_fee,
+                        gross_profit=level_expected_profit,
+                    )
+                    if buy_shares > 0
+                    else None
                 )
-                level_sell_shares = buy_shares - level_retain_shares
-                remaining_base_pool = (
-                    available_base_pool - Decimal(level_retain_shares) * estimated_exit_price
-                )
+                if buy_shares > 0 and is_high_fee_drag(
+                    total_fee=level_total_fee,
+                    gross_profit=level_expected_profit,
+                ):
+                    has_high_fee_drag = True
+
                 breached = (
                     (strategy_input.current_price <= buy_trigger_price)
                     if strategy_input.current_price is not None
@@ -558,15 +757,30 @@ def compute_strategy(strategy_input: StrategyInput) -> StrategyResult:
                             projected_base_pool=round_price(remaining_base_pool),
                             retain_shares=level_retain_shares,
                             sell_shares=level_sell_shares,
+                            estimated_sell_fee=level_estimated_sell_fee,
+                            expected_net_profit=round_price(level_expected_net_profit),
+                            fee_drag_pct=level_fee_drag_pct,
                         ),
+                        estimated_buy_fee=estimated_buy_fee,
                     )
                 )
+
+        warnings = list(blocking_warnings)
+        if has_high_fee_drag:
+            warnings.append(
+                WarningItem(code="HIGH_FEE_DRAG", message=WARNING_MESSAGES["HIGH_FEE_DRAG"])
+            )
 
         max_safe_drop_pct = round_ratio(ONE - (ONE - grid_step_pct) ** total_grid_levels)
         remaining_coverage_pct = (
             Decimal("0.000000")
             if remaining_grid_levels <= 0
             else round_ratio(ONE - (ONE - grid_step_pct) ** remaining_grid_levels)
+        )
+        utilization_pct = (
+            round_ratio(invested_capital / effective_budget)
+            if effective_budget > ZERO
+            else (Decimal("1.000000") if invested_capital > ZERO else Decimal("0.000000"))
         )
 
         params_summary = StrategyParamsSummary(
@@ -590,10 +804,15 @@ def compute_strategy(strategy_input: StrategyInput) -> StrategyResult:
             base_profit_pool=round_price(strategy_input.base_profit_pool),
             invested_capital=round_price(invested_capital),
             remaining_cash=round_price(effective_budget - invested_capital),
-            utilization_pct=round_ratio(invested_capital / effective_budget),
+            utilization_pct=utilization_pct,
             remaining_coverage_pct=remaining_coverage_pct,
             anchor_price=round_price(anchor_price) if anchor_price is not None else None,
             warnings=tuple(warnings),
+            realized_fees=round_price(strategy_input.realized_fees),
+            open_buy_fees=round_price(open_buy_fees),
+            total_fees_paid=round_price(total_fees_paid),
+            net_realized_profit=round_price(net_realized_profit),
+            realized_fee_drag_pct=realized_fee_drag_pct,
         )
 
         return StrategyResult(
@@ -606,6 +825,7 @@ def compute_strategy(strategy_input: StrategyInput) -> StrategyResult:
             dashboard=dashboard,
             holdings=tuple(computed_lots),
             future_grid=tuple(future_grid),
+            fee_schedule=fee_schedule,
         )
 
 
@@ -621,17 +841,26 @@ def compute_settlement(
     base_profit_pool: Decimal,
     existing_base_shares: int | None,
     existing_base_price: Decimal | None,
+    buy_fee: Decimal = ZERO,
+    exit_fee: Decimal = ZERO,
+    realized_fees: Decimal = ZERO,
 ) -> SettlementCalculation:
-    """Pure settlement calculation for closing a grid lot at `exit_price`."""
+    """Pure settlement calculation for closing a grid lot at `exit_price` with fee deduction."""
     if lot_type != "grid":
         raise ValidationError("僅可對 type='grid' 的持股進行停利結算")
     _ensure_finite(exit_price, "exit_price")
     if exit_price <= lot_price:
         raise ValidationError("exit_price 必須大於該筆持股成交價")
+    rounded_buy_fee = validate_fee_amount(buy_fee, "buy_fee")
+    rounded_exit_fee = validate_fee_amount(exit_fee, "exit_fee")
+    rounded_realized_fees = validate_fee_amount(realized_fees, "realized_fees")
 
     with decimal_context():
-        realized_gain = Decimal(lot_shares) * (exit_price - lot_price)
-        available_base_pool = base_profit_pool + realized_gain * base_ratio
+        gross_gain = Decimal(lot_shares) * (exit_price - lot_price)
+        total_fee = rounded_buy_fee + rounded_exit_fee
+        net_gain = gross_gain - total_fee
+        pool_addition = net_gain * base_ratio if net_gain > ZERO else ZERO
+        available_base_pool = base_profit_pool + pool_addition
 
         if retain_shares is None:
             actual_retain_shares = min(
@@ -647,10 +876,15 @@ def compute_settlement(
             actual_retain_shares = retain_shares
 
         sell_shares = lot_shares - actual_retain_shares
-        new_realized_profit = round_price(realized_profit + realized_gain)
+        rounded_gross_gain = round_price(gross_gain)
+        rounded_total_fee = round_price(total_fee)
+        rounded_net_gain = round_price(net_gain)
+        new_realized_profit = round_price(realized_profit + gross_gain)
+        new_realized_fees = round_price(rounded_realized_fees + total_fee)
         new_base_profit_pool = round_price(
             available_base_pool - Decimal(actual_retain_shares) * exit_price
         )
+        fee_drag_pct = compute_fee_drag_pct(total_fee=total_fee, gross_profit=gross_gain)
 
         new_base_shares: int | None = existing_base_shares
         new_base_price: Decimal | None = existing_base_price
@@ -668,11 +902,18 @@ def compute_settlement(
                 new_base_price = round_price(exit_price)
 
         return SettlementCalculation(
-            realized_gain=round_price(realized_gain),
+            realized_gain=rounded_gross_gain,
             retain_shares=actual_retain_shares,
             sell_shares=sell_shares,
             new_realized_profit=new_realized_profit,
             new_base_profit_pool=new_base_profit_pool,
             new_base_shares=new_base_shares,
             new_base_price=new_base_price,
+            gross_gain=rounded_gross_gain,
+            buy_fee=rounded_buy_fee,
+            sell_fee=rounded_exit_fee,
+            total_fee=rounded_total_fee,
+            net_gain=rounded_net_gain,
+            fee_drag_pct=fee_drag_pct,
+            new_realized_fees=new_realized_fees,
         )
