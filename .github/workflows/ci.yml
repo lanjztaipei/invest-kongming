@@ -98,16 +98,16 @@ jobs:
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: quant_zifang
+          POSTGRES_DB: invest_kongming
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U postgres -d quant_zifang"
+          --health-cmd "pg_isready -U postgres -d invest_kongming"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
     env:
-      DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/quant_zifang
+      DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/invest_kongming
     defaults:
       run:
         working-directory: backend
@@ -181,30 +181,30 @@ jobs:
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: quant_zifang
+          POSTGRES_DB: invest_kongming
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U postgres -d quant_zifang"
+          --health-cmd "pg_isready -U postgres -d invest_kongming"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
     steps:
       - uses: actions/checkout@v7
       - name: Build single-container image
-        run: docker build -t quant-zifang:ci .
+        run: docker build -t invest-kongming:ci .
       - name: Run container smoke test against PostgreSQL
         run: |
           set -euo pipefail
 
-          docker run -d --name quant-zifang-ci \
+          docker run -d --name invest-kongming-ci \
             --network host \
             -e ENV=dev \
             -e APP_MODE=demo \
             -e PORT=8080 \
-            -e DATABASE_URL="postgresql+psycopg://postgres:postgres@127.0.0.1:5432/quant_zifang" \
+            -e DATABASE_URL="postgresql+psycopg://postgres:postgres@127.0.0.1:5432/invest_kongming" \
             -e CORS_ORIGINS="http://localhost:8080,http://127.0.0.1:8080" \
-            quant-zifang:ci
+            invest-kongming:ci
 
           for i in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:8080/health >/dev/null 2>&1; then
@@ -217,7 +217,7 @@ jobs:
             sleep 1
           done
 
-          uid="$(docker exec quant-zifang-ci id -u)"
+          uid="$(docker exec invest-kongming-ci id -u)"
           echo "Container UID: ${uid}"
           test "${uid}" != "0"
 
@@ -238,7 +238,7 @@ jobs:
           holdings_headers="$(mktemp)"
           holdings_body="$(curl -fsS -D "${holdings_headers}" http://127.0.0.1:8080/api/v1/holdings)"
           echo "/api/v1/holdings -> ${holdings_body}"
-          grep -qi "^set-cookie: zifang_demo_session=.*httponly" "${holdings_headers}"
+          grep -qi "^set-cookie: kongming_demo_session=.*httponly" "${holdings_headers}"
           printf '%s\n' "${holdings_body}" | grep -q '"AAPL"'
           rm -f "${holdings_headers}"
 
@@ -248,9 +248,9 @@ jobs:
       - name: Dump logs on failure and clean up container
         if: always()
         run: |
-          if docker ps -a --format '{{.Names}}' | grep -qx 'quant-zifang-ci'; then
+          if docker ps -a --format '{{.Names}}' | grep -qx 'invest-kongming-ci'; then
             if [ "${{ job.status }}" != "success" ]; then
-              docker logs quant-zifang-ci || true
+              docker logs invest-kongming-ci || true
             fi
-            docker rm -f quant-zifang-ci || true
+            docker rm -f invest-kongming-ci || true
           fi

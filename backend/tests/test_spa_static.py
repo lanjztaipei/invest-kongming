@@ -15,14 +15,14 @@ def _build_static_fixture(tmp_path: Path, *, with_assets: bool = True) -> Path:
     static_dir = tmp_path / "static"
     static_dir.mkdir()
     (static_dir / "index.html").write_text(
-        "<!doctype html><html><body><div id='root'>Quant Zifang SPA</div></body></html>",
+        "<!doctype html><html><body><div id='root'>Invest Kongming SPA</div></body></html>",
         encoding="utf-8",
     )
     (static_dir / "robots.txt").write_text("User-agent: *\nAllow: /\n", encoding="utf-8")
     if with_assets:
         assets_dir = static_dir / "assets"
         assets_dir.mkdir()
-        (assets_dir / "app-abc123.js").write_text("console.log('zifang');\n", encoding="utf-8")
+        (assets_dir / "app-abc123.js").write_text("console.log('kongming');\n", encoding="utf-8")
         (assets_dir / "style-def456.css").write_text("body { margin: 0; }\n", encoding="utf-8")
     # Sibling file outside static_dir used to verify path traversal protection
     (tmp_path / "secret.txt").write_text("TOP_SECRET_CONTENT", encoding="utf-8")
@@ -40,7 +40,7 @@ def test_spa_serves_index_routes_and_static_assets(
     # Root index (GET and HEAD)
     root_resp = client.get("/")
     assert root_resp.status_code == 200
-    assert "Quant Zifang SPA" in root_resp.text
+    assert "Invest Kongming SPA" in root_resp.text
     assert root_resp.headers["cache-control"] == "no-cache"
 
     head_resp = client.head("/")
@@ -50,20 +50,20 @@ def test_spa_serves_index_routes_and_static_assets(
     # Explicit /index.html also gets no-cache
     index_resp = client.get("/index.html")
     assert index_resp.status_code == 200
-    assert "Quant Zifang SPA" in index_resp.text
+    assert "Invest Kongming SPA" in index_resp.text
     assert index_resp.headers["cache-control"] == "no-cache"
 
     # SPA client-side routes fall back to index.html (including symbol with dot and slash-only path)
     for route in ("/holdings", "/orders", "/holdings/BRK.B", "/calculator/draft", "///"):
         resp = client.get(route)
         assert resp.status_code == 200, f"Expected 200 for SPA route {route}"
-        assert "Quant Zifang SPA" in resp.text
+        assert "Invest Kongming SPA" in resp.text
         assert resp.headers["cache-control"] == "no-cache"
 
     # Static assets under /assets
     js_resp = client.get("/assets/app-abc123.js")
     assert js_resp.status_code == 200
-    assert "console.log('zifang')" in js_resp.text
+    assert "console.log('kongming')" in js_resp.text
 
     css_resp = client.get("/assets/style-def456.css")
     assert css_resp.status_code == 200

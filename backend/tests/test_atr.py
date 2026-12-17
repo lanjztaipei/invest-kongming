@@ -14,7 +14,7 @@ from app.core.errors import ValidationError
 
 ET = ZoneInfo("America/New_York")
 
-# Hardcoded directly from Quant_Zifang_Golden_Cases.xlsx -> ATR_A_Basic
+# Hardcoded directly from Invest_Kongming_Golden_Cases.xlsx -> ATR_A_Basic
 ATR_A_RAW_BARS = [
     OHLCBar(date(2026, 10, 30), Decimal("102"), Decimal("100"), Decimal("101")),
     OHLCBar(date(2026, 11, 2), Decimal("102"), Decimal("100"), Decimal("101")),
@@ -36,7 +36,7 @@ ATR_A_RAW_BARS = [
     OHLCBar(date(2026, 11, 23), Decimal("120"), Decimal("90"), Decimal("115")),
 ]
 
-# Hardcoded directly from Quant_Zifang_Golden_Cases.xlsx -> ATR_B_60bars
+# Hardcoded directly from Invest_Kongming_Golden_Cases.xlsx -> ATR_B_60bars
 ATR_B_RAW_BARS = [
     OHLCBar(date(2026, 8, 28), Decimal("100.8"), Decimal("99.3"), Decimal("100")),
     OHLCBar(date(2026, 8, 31), Decimal("102.86"), Decimal("100.81"), Decimal("101.76")),

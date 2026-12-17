@@ -1,1 +1,1 @@
-"""Test package for Quant Zifang backend."""
+"""Test package for Invest Kongming backend."""

@@ -85,10 +85,10 @@ export function TopNav() {
             <div className="leading-tight">
               <div className="flex items-center gap-2">
                 <span className="text-base font-bold tracking-tight text-slate-900">
-                  Quant Zifang
+                  Invest Kongming
                 </span>
                 <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-slate-600">
-                  張良
+                  孔明
                 </span>
               </div>
               <p className="text-[11px] font-medium text-slate-500">

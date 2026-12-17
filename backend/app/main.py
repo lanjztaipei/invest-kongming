@@ -1,4 +1,4 @@
-"""FastAPI application factory and default ASGI app for Quant Zifang."""
+"""FastAPI application factory and default ASGI app for Invest Kongming."""
 
 from __future__ import annotations
 
@@ -183,7 +183,7 @@ def create_app(
         )
         app_instance.state.rate_limiter = rate_limiter
         logger.info(
-            "Quant Zifang API started (env=%s, app_mode=%s, log_level=%s, spa_static=%s, rate_limit=%s)",
+            "Invest Kongming API started (env=%s, app_mode=%s, log_level=%s, spa_static=%s, rate_limit=%s)",
             resolved_settings.env,
             resolved_settings.app_mode,
             resolved_settings.log_level,
@@ -195,10 +195,10 @@ def create_app(
         finally:
             if owns_engine:
                 active_engine.dispose()
-            logger.info("Quant Zifang API shutting down")
+            logger.info("Invest Kongming API shutting down")
 
     application = FastAPI(
-        title="Quant Zifang（張良）API",
+        title="Invest Kongming（孔明）API",
         description="每日開盤前一次頻率的交易掛單決策支援系統（波動率自適應網格 VAG Grid）",
         version="0.1.0",
         debug=resolved_settings.env == "dev",

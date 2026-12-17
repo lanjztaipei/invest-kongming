@@ -1,8 +1,16 @@
-# Quant Zifang（張良）
+# Invest Kongming（孔明）
 
-> *The strategist in the command tent. A modular decision-support system for daily order planning. (For fully automated execution, see `quant-hanxin`)*
+> *The tactician against the odds. A modular decision-support engine for systematic active trading. (For the strategist on the side of time, see [`invest-zhongda`](https://github.com/lanjztaipei/invest-zhongda))*
 
 每日一次頻率的「交易掛單決策支援系統」（建議於美股盤後結束後的全市場維護休市 1 小時視窗 **20:00–21:00 ET**，即台灣冬令 **09:00–10:00** / 夏令 **08:00–09:00** 進行結算、補登成交與重掛新單），首個策略模組為 **波動率自適應網格（VAG Grid）**。
+
+### Why "Kongming"?
+
+Like Kongming marching north again and again against insurmountable odds, active trading is an uphill campaign—one where fees, slippage, and market efficiency quietly tilt the math against you.
+
+Yet the human urge to challenge the market endures. If we choose to take the field anyway, let it be with systematic discipline rather than blind guesswork.
+
+*For the strategist who prefers to stand on the side of time and win by outlasting everyone, see [`invest-zhongda`](https://github.com/lanjztaipei/invest-zhongda).*
 
 ## 規格與文件
 
@@ -76,8 +84,8 @@ uv run --project backend pre-commit install
 
 ```powershell
 # 啟動本機開發用 PostgreSQL 16 容器
-docker run -d --name quant-zifang-pg-dev `
-  -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=quant_zifang `
+docker run -d --name invest-kongming-pg-dev `
+  -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=invest_kongming `
   -p 127.0.0.1:5432:5432 postgres:16-alpine
 
 # 執行版本化 Schema Migration
@@ -108,7 +116,7 @@ Copy-Item .env.example .env
 $env:ENV = "dev"
 $env:APP_MODE = "demo"   # 或 self_hosted
 $env:LOG_LEVEL = "INFO"
-$env:DATABASE_URL = "postgresql+psycopg://postgres:postgres@localhost:5432/quant_zifang"
+$env:DATABASE_URL = "postgresql+psycopg://postgres:postgres@localhost:5432/invest_kongming"
 $env:CORS_ORIGINS = "http://localhost:3000,http://localhost:5173"
 uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
@@ -157,24 +165,24 @@ npm audit
 
 ### 本機單容器試跑（FastAPI 同源託管前端 SPA）
 
-確認本機 PostgreSQL 容器 `quant-zifang-pg-dev` 已啟動後，在專案根目錄執行：
+確認本機 PostgreSQL 容器 `invest-kongming-pg-dev` 已啟動後，在專案根目錄執行：
 
 ```powershell
 # 1. 建置 Multi-stage 單容器映像
-docker build -t quant-zifang:local .
+docker build -t invest-kongming:local .
 
 # 2. 以 Demo 模式啟動（自動執行 alembic upgrade head 並託管前端靜態檔）
-docker run -d --name quant-zifang-local `
+docker run -d --name invest-kongming-local `
   -p 127.0.0.1:8080:8080 `
   -e ENV=dev `
   -e APP_MODE=demo `
   -e PORT=8080 `
-  -e DATABASE_URL="postgresql+psycopg://postgres:postgres@host.docker.internal:5432/quant_zifang" `
+  -e DATABASE_URL="postgresql+psycopg://postgres:postgres@host.docker.internal:5432/invest_kongming" `
   -e CORS_ORIGINS="http://localhost:8080,http://127.0.0.1:8080" `
-  quant-zifang:local
+  invest-kongming:local
 ```
 
-開啟 `http://127.0.0.1:8080` 即可使用單容器完整全端介面；驗證完畢可執行 `docker stop quant-zifang-local; docker rm quant-zifang-local` 清理容器。
+開啟 `http://127.0.0.1:8080` 即可使用單容器完整全端介面；驗證完畢可執行 `docker stop invest-kongming-local; docker rm invest-kongming-local` 清理容器。
 
 ### GCP Cloud Run + Cloud SQL 公開 Demo 部署
 

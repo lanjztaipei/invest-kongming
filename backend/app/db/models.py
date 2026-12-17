@@ -1,4 +1,4 @@
-"""SQLAlchemy 2.0 Typed ORM models for Quant Zifang (PostgreSQL)."""
+"""SQLAlchemy 2.0 Typed ORM models for Invest Kongming (PostgreSQL)."""
 
 from __future__ import annotations
 

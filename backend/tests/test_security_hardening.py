@@ -375,7 +375,7 @@ def test_demo_session_creation_rate_limit_protects_db_and_allows_existing_cookie
     # First cookieless request creates session 1
     r1 = client.get("/api/v1/holdings")
     assert r1.status_code == 200
-    sid1 = client.cookies.get("zifang_demo_session")
+    sid1 = client.cookies.get("kongming_demo_session")
     assert sid1 is not None
 
     # Repeated requests WITH the valid cookie do NOT consume demo_session creation quota
@@ -387,7 +387,7 @@ def test_demo_session_creation_rate_limit_protects_db_and_allows_existing_cookie
     client.cookies.clear()
     r2 = client.get("/api/v1/holdings")
     assert r2.status_code == 200
-    sid2 = client.cookies.get("zifang_demo_session")
+    sid2 = client.cookies.get("kongming_demo_session")
     assert sid2 is not None and sid2 != sid1
 
     # Clear cookie -> 3rd cookieless request hits demo_session rate limit (2/window)

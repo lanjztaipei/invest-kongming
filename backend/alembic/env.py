@@ -1,4 +1,4 @@
-"""Alembic migration environment configured for Quant Zifang PostgreSQL schema."""
+"""Alembic migration environment configured for Invest Kongming PostgreSQL schema."""
 
 from __future__ import annotations
 

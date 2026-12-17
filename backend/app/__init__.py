@@ -1,1 +1,1 @@
-"""Quant Zifang backend application package."""
+"""Invest Kongming backend application package."""

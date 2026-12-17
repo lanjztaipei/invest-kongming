@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Deploy Quant Zifang single-container public Demo to GCP Cloud Run + Cloud SQL.
+# Deploy Invest Kongming single-container public Demo to GCP Cloud Run + Cloud SQL.
 #
 # Required environment variables:
 #   PROJECT_ID          GCP project ID
@@ -9,9 +9,9 @@ set -euo pipefail
 #
 # Optional environment variables (with defaults):
 #   REGION                 GCP region (default: asia-east1)
-#   AR_REPO                Artifact Registry Docker repo name (default: quant-zifang)
-#   SERVICE_NAME           Cloud Run service name (default: quant-zifang)
-#   DATABASE_URL_SECRET    Secret Manager secret name holding DATABASE_URL (default: quant-zifang-database-url)
+#   AR_REPO                Artifact Registry Docker repo name (default: invest-kongming)
+#   SERVICE_NAME           Cloud Run service name (default: invest-kongming)
+#   DATABASE_URL_SECRET    Secret Manager secret name holding DATABASE_URL (default: invest-kongming-database-url)
 #   SERVICE_ACCOUNT        Dedicated Cloud Run runtime service account email (recommended)
 #   CORS_ORIGINS           Optional comma-separated allowed origins without trailing slash (default: empty / same-origin only in prod)
 #   FORWARDED_ALLOW_IPS    Trusted reverse proxy IPs for X-Forwarded-* headers (default: * behind Cloud Run GFE)
@@ -52,9 +52,9 @@ if [[ "${CLOUD_SQL_INSTANCE}" != *:*:* ]]; then
 fi
 
 REGION="${REGION:-asia-east1}"
-AR_REPO="${AR_REPO:-quant-zifang}"
-SERVICE_NAME="${SERVICE_NAME:-quant-zifang}"
-DATABASE_URL_SECRET="${DATABASE_URL_SECRET:-quant-zifang-database-url}"
+AR_REPO="${AR_REPO:-invest-kongming}"
+SERVICE_NAME="${SERVICE_NAME:-invest-kongming}"
+DATABASE_URL_SECRET="${DATABASE_URL_SECRET:-invest-kongming-database-url}"
 SERVICE_ACCOUNT="${SERVICE_ACCOUNT:-}"
 CORS_ORIGINS="${CORS_ORIGINS:-}"
 FORWARDED_ALLOW_IPS="${FORWARDED_ALLOW_IPS:-*}"
