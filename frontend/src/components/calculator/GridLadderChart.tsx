@@ -36,7 +36,7 @@ interface LadderPoint {
   name: string;
   level: number;
   buyTrigger: number;
-  takeProfit: number;
+  buyMax: number;
   cumulativeInvestment: number;
   raw: FutureGridLevel;
 }
@@ -96,12 +96,6 @@ function LadderTooltip({
           </dd>
         </div>
         <div className="flex justify-between gap-4">
-          <dt className="text-slate-500">對應停利價</dt>
-          <dd className="tabular-nums font-mono font-semibold text-emerald-700">
-            {formatPrice(raw.take_profit_price)}
-          </dd>
-        </div>
-        <div className="flex justify-between gap-4">
           <dt className="text-slate-500">本層買入股數</dt>
           <dd className="tabular-nums font-mono font-semibold text-slate-900">
             {formatShares(raw.buy_shares)} 股
@@ -146,7 +140,7 @@ export function GridLadderChart({
         name: `L${item.level}`,
         level: item.level,
         buyTrigger: Number(item.buy_trigger_price),
-        takeProfit: Number(item.take_profit_price),
+        buyMax: Number(item.buy_max_price),
         cumulativeInvestment: Number(item.cumulative_investment),
         raw: item,
       })),
@@ -156,7 +150,7 @@ export function GridLadderChart({
   const priceDomain = useMemo<[number, number]>(() => {
     const prices: number[] = [];
     for (const point of ladderData) {
-      prices.push(point.buyTrigger, point.takeProfit);
+      prices.push(point.buyTrigger, point.buyMax);
     }
     if (anchorNum !== null) {
       prices.push(anchorNum);
@@ -222,10 +216,10 @@ export function GridLadderChart({
           <div>
             <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
               <BarChart3 className="h-4 w-4 text-sky-600" />
-              <span>未來網格價位階梯與累積投入</span>
+              <span>未來接刀買入階梯與累積投入</span>
             </h3>
             <p className="mt-0.5 text-xs text-slate-500">
-              左軸為觸發價與停利價（$），右軸為累積投入資金（$），參考線標示{" "}
+              左軸為買入觸發價與止損價（$），右軸為累積投入資金（$），參考線標示{" "}
               <code className="font-mono text-slate-700">anchor_price</code>
               {currentNum !== null && (
                 <>
@@ -261,7 +255,7 @@ export function GridLadderChart({
         {ladderData.length === 0 ? (
           <div className="mt-4 flex h-[300px] flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/70 p-6 text-center">
             <p className="text-sm font-semibold text-slate-700">
-              目前無可排程的未來加碼網格
+              目前無可排程的未來接刀買單
             </p>
             <p className="mt-1 max-w-md text-xs text-slate-500">
               可能已達預算上限（BUDGET_EXHAUSTED）、網格層數已滿（GRID_FULL）或尚未建倉（NO_POSITION）。請參考上方警示調整預算或深度參數。
@@ -334,12 +328,12 @@ export function GridLadderChart({
                 <Line
                   yAxisId="price"
                   type="monotone"
-                  dataKey="takeProfit"
-                  name="反向停利價 ($)"
-                  stroke="#059669"
-                  strokeWidth={1.75}
-                  strokeDasharray="5 4"
-                  dot={{ r: 2.5, fill: "#059669", strokeWidth: 0 }}
+                  dataKey="buyMax"
+                  name="最高買入價 / 止損價 ($)"
+                  stroke="#0ea5e9"
+                  strokeWidth={1.5}
+                  strokeDasharray="4 4"
+                  dot={false}
                 />
 
                 {anchorNum !== null && (

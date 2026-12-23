@@ -1,4 +1,4 @@
-"""Pure US equity/ETF broker fee estimation and fee-drag helpers (Decimal-only, no I/O)."""
+"""Pure US equity/ETF broker buy-fee estimation helpers (Decimal-only, no I/O)."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Final, Literal
 
-from app.core.decimal_utils import ONE, ZERO, decimal_context, round_price, round_ratio
+from app.core.decimal_utils import ONE, ZERO, decimal_context, round_price
 from app.core.errors import ValidationError
 
 FeePreset = Literal["zero", "ibkr_tiered", "ibkr_fixed", "percentage", "custom"]
@@ -14,9 +14,6 @@ FeePreset = Literal["zero", "ibkr_tiered", "ibkr_fixed", "percentage", "custom"]
 VALID_FEE_PRESETS: Final[frozenset[str]] = frozenset(
     {"zero", "ibkr_tiered", "ibkr_fixed", "percentage", "custom"}
 )
-
-FEE_DRAG_WARN_THRESHOLD: Final[Decimal] = Decimal("0.05")
-FEE_DRAG_HIGH_THRESHOLD: Final[Decimal] = Decimal("0.15")
 
 _UNSET_MAX_PCT: Final[object] = object()
 
@@ -169,30 +166,3 @@ def estimate_order_fee(
         if schedule.max_pct is not None:
             fee = min(fee, notional * schedule.max_pct)
         return round_price(fee)
-
-
-def compute_fee_drag_pct(*, total_fee: Decimal, gross_profit: Decimal) -> Decimal | None:
-    """Compute fee drag ratio (`total_fee / gross_profit`), returning None when gross_profit <= 0."""
-    _ensure_finite_fee_decimal(total_fee, "total_fee")
-    _ensure_finite_fee_decimal(gross_profit, "gross_profit")
-    if gross_profit <= ZERO:
-        return None
-    with decimal_context():
-        return round_ratio(total_fee / gross_profit)
-
-
-def is_high_fee_drag(
-    *,
-    total_fee: Decimal,
-    gross_profit: Decimal,
-    threshold: Decimal = FEE_DRAG_HIGH_THRESHOLD,
-) -> bool:
-    """Return True when fees are positive and exceed `threshold` of gross profit (or make net <= 0)."""
-    _ensure_finite_fee_decimal(total_fee, "total_fee")
-    _ensure_finite_fee_decimal(gross_profit, "gross_profit")
-    if total_fee <= ZERO:
-        return False
-    if gross_profit <= ZERO:
-        return True
-    with decimal_context():
-        return (total_fee / gross_profit) > threshold

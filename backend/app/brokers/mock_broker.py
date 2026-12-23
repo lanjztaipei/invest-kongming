@@ -1,4 +1,4 @@
-"""PostgreSQL-backed async MockBrokerAdapter implementing Human-in-the-Loop order workflow."""
+"""PostgreSQL-backed async MockBrokerAdapter implementing buy-only Human-in-the-Loop workflow."""
 
 from __future__ import annotations
 
@@ -48,8 +48,6 @@ from app.storage.holdings_store import DEFAULT_SESSION_ID
 def _row_to_stored_order(row: OrderModel) -> StoredOrder:
     return StoredOrder(
         id=row.id,
-        order_group_id=row.order_group_id,
-        parent_order_id=row.parent_order_id,
         broker_name=cast(BrokerName, row.broker_name),
         broker_order_id=row.broker_order_id,
         idempotency_key=row.idempotency_key,
@@ -57,14 +55,12 @@ def _row_to_stored_order(row: OrderModel) -> StoredOrder:
         side=cast(OrderSide, row.side),
         order_type=cast(OrderType, row.order_type),
         source_kind=cast(OrderSourceKind, row.source_kind),
-        source_lot_id=row.source_lot_id,
         grid_level=row.grid_level,
         shares=row.shares,
         trigger_price=row.trigger_price,
         stop_price=row.stop_price,
         limit_price=row.limit_price,
         trail_pct=row.trail_pct,
-        outside_rth=row.outside_rth,
         estimated_notional=row.estimated_notional,
         estimated_fee=row.estimated_fee,
         status=cast(OrderStatus, row.status),
@@ -84,8 +80,6 @@ def _row_to_stored_order(row: OrderModel) -> StoredOrder:
 def _default_fill_price(row: OrderModel) -> Decimal:
     if row.order_type == "STP_LMT":
         candidates = (row.stop_price, row.limit_price, row.trigger_price)
-    elif row.order_type in ("TRAIL", "TRAIL_LMT"):
-        candidates = (row.trigger_price, row.limit_price, row.stop_price)
     else:
         candidates = (row.limit_price, row.stop_price, row.trigger_price)
     for candidate in candidates:
@@ -191,14 +185,12 @@ class MockBrokerAdapter:
                 side=item.side,
                 order_type=item.order_type,
                 source_kind=item.source_kind,
-                source_lot_id=item.source_lot_id,
                 grid_level=item.grid_level,
                 shares=item.shares,
                 trigger_price=item.trigger_price,
                 stop_price=item.stop_price,
                 limit_price=item.limit_price,
                 trail_pct=item.trail_pct,
-                outside_rth=item.outside_rth,
                 reference_price=item.reference_price,
                 estimated_notional=item.estimated_notional,
                 warnings=item.warnings,
@@ -236,94 +228,16 @@ class MockBrokerAdapter:
                         "請先重置範例資料"
                     )
 
-            # Verify any referenced existing parent_order_id belongs to this session and symbol
-            existing_parents: dict[str, OrderModel] = {}
-            for item in normalized:
-                if item.parent_order_id is not None:
-                    parent_row = db.scalar(
-                        select(OrderModel).where(
-                            OrderModel.session_id == self._session_id,
-                            OrderModel.id == item.parent_order_id,
-                        )
-                    )
-                    if parent_row is None:
-                        raise NotFoundError(f"找不到母單編號 {item.parent_order_id}")
-                    if parent_row.symbol != item.symbol:
-                        raise ValidationError(
-                            f"子單標的 {item.symbol} 與既有母單標的 {parent_row.symbol} 不一致"
-                        )
-                    existing_parents[item.parent_order_id] = parent_row
-
-            # Topological order so parents in the same batch are inserted before children
-            by_ref: dict[str, int] = {
-                item.client_ref: idx
-                for idx, item in enumerate(normalized)
-                if item.client_ref is not None
-            }
-            ordered_indices: list[int] = []
-            visited: set[int] = set()
-
-            def _visit(index: int) -> None:
-                if index in visited:
-                    return
-                parent_ref = normalized[index].parent_client_ref
-                if parent_ref is not None:
-                    _visit(by_ref[parent_ref])
-                visited.add(index)
-                ordered_indices.append(index)
-
-            for i in range(len(normalized)):
-                _visit(i)
-
-            # Determine which client_refs act as parents in this batch
-            referenced_as_parent = {
-                item.parent_client_ref for item in normalized if item.parent_client_ref is not None
-            }
-
-            assigned_ids: dict[int, str] = {i: str(uuid.uuid4()) for i in range(len(normalized))}
-            assigned_groups: dict[int, str | None] = {}
-            rows_by_index: dict[int, OrderModel] = {}
             symbols_needing_schedule = {
                 item.symbol for item in normalized if item.estimated_fee is None
             }
             schedules_by_symbol = self._load_fee_schedules_by_symbol(db, symbols_needing_schedule)
 
-            for idx in ordered_indices:
-                item = normalized[idx]
-                resolved_parent_id: str | None = item.parent_order_id
-                resolved_group_id: str | None = item.order_group_id
-
-                if item.parent_client_ref is not None:
-                    parent_idx = by_ref[item.parent_client_ref]
-                    resolved_parent_id = assigned_ids[parent_idx]
-                    parent_group = assigned_groups[parent_idx]
-                    if resolved_group_id is None:
-                        resolved_group_id = parent_group
-                    elif parent_group is not None and resolved_group_id != parent_group:
-                        raise ValidationError("子單與母單的 order_group_id 不一致")
-                elif item.parent_order_id is not None:
-                    parent_row = existing_parents[item.parent_order_id]
-                    if parent_row.order_group_id is None:
-                        parent_row.order_group_id = resolved_group_id or str(uuid.uuid4())
-                        parent_row.updated_at = now
-                    if resolved_group_id is None:
-                        resolved_group_id = parent_row.order_group_id
-                    elif resolved_group_id != parent_row.order_group_id:
-                        raise ValidationError("子單與既有母單的 order_group_id 不一致")
-                elif (
-                    item.client_ref is not None
-                    and item.client_ref in referenced_as_parent
-                    and resolved_group_id is None
-                ):
-                    resolved_group_id = str(uuid.uuid4())
-
-                assigned_groups[idx] = resolved_group_id
-
+            created_rows: list[OrderModel] = []
+            for item in normalized:
                 row = OrderModel(
-                    id=assigned_ids[idx],
+                    id=str(uuid.uuid4()),
                     session_id=self._session_id,
-                    order_group_id=resolved_group_id,
-                    parent_order_id=resolved_parent_id,
                     broker_name=self.broker_name,
                     broker_order_id=None,
                     idempotency_key=None,
@@ -331,14 +245,12 @@ class MockBrokerAdapter:
                     side=item.side,
                     order_type=item.order_type,
                     source_kind=item.source_kind,
-                    source_lot_id=item.source_lot_id,
                     grid_level=item.grid_level,
                     shares=item.shares,
                     trigger_price=item.trigger_price,
                     stop_price=item.stop_price,
                     limit_price=item.limit_price,
                     trail_pct=item.trail_pct,
-                    outside_rth=item.outside_rth,
                     estimated_notional=item.estimated_notional,
                     estimated_fee=self._resolve_draft_estimated_fee(item, schedules_by_symbol),
                     status=initial_status,
@@ -354,11 +266,10 @@ class MockBrokerAdapter:
                     updated_at=now,
                 )
                 db.add(row)
-                db.flush()
-                rows_by_index[idx] = row
+                created_rows.append(row)
 
             db.commit()
-            return [_row_to_stored_order(rows_by_index[i]) for i in range(len(normalized))]
+            return [_row_to_stored_order(row) for row in created_rows]
 
     async def queue_orders(
         self,
@@ -465,24 +376,6 @@ class MockBrokerAdapter:
                         f"訂單 {oid} 目前狀態為 {row.status}，僅 pending_review 狀態可送出"
                     )
 
-            # Validate bracket parent readiness for any child order in this batch
-            batch_id_set = set(order_ids)
-            for oid in order_ids:
-                row = by_id[oid]
-                if row.parent_order_id is not None and row.parent_order_id not in batch_id_set:
-                    parent_row = db.scalar(
-                        select(OrderModel).where(
-                            OrderModel.session_id == self._session_id,
-                            OrderModel.id == row.parent_order_id,
-                        )
-                    )
-                    if parent_row is None or parent_row.status not in ("submitted", "filled"):
-                        parent_status = parent_row.status if parent_row is not None else "missing"
-                        raise OrderStateError(
-                            f"子單 {oid} 的母單 {row.parent_order_id} 狀態為 {parent_status}，"
-                            "必須與母單一併送出或待母單已送出後方可送出"
-                        )
-
             db.add(
                 OrderSubmissionModel(
                     session_id=self._session_id,
@@ -529,7 +422,6 @@ class MockBrokerAdapter:
         self,
         symbol: str | None,
         status: OrderStatus | None,
-        order_group_id: str | None,
     ) -> list[StoredOrder]:
         stmt = select(OrderModel).where(OrderModel.session_id == self._session_id)
         if symbol is not None:
@@ -539,10 +431,6 @@ class MockBrokerAdapter:
             if status not in VALID_ORDER_STATUSES:
                 raise ValidationError(f"不支援的訂單狀態篩選：{status}")
             stmt = stmt.where(OrderModel.status == status)
-        if order_group_id is not None:
-            cleaned_group = order_group_id.strip()
-            if cleaned_group:
-                stmt = stmt.where(OrderModel.order_group_id == cleaned_group)
 
         stmt = stmt.order_by(OrderModel.created_at.desc(), OrderModel.id.asc())
         with self._session_factory() as db:
@@ -554,9 +442,8 @@ class MockBrokerAdapter:
         *,
         symbol: str | None = None,
         status: OrderStatus | None = None,
-        order_group_id: str | None = None,
     ) -> list[StoredOrder]:
-        return await asyncio.to_thread(self._list_orders_sync, symbol, status, order_group_id)
+        return await asyncio.to_thread(self._list_orders_sync, symbol, status)
 
     def _get_order_sync(self, order_id: str) -> StoredOrder:
         with self._session_factory() as db:

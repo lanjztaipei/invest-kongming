@@ -1,5 +1,4 @@
-import { Calculator, ChevronDown, ChevronUp, Save } from "lucide-react";
-import { useState } from "react";
+import { Calculator, Save } from "lucide-react";
 import type { FeePreset } from "../../types/api";
 import {
   feePresetPatch,
@@ -95,15 +94,13 @@ export function StrategyParamsForm({
   onComputeNow,
   onSaveParams,
 }: StrategyParamsFormProps) {
-  const [advancedOpen, setAdvancedOpen] = useState(true);
-
   return (
     <aside className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
       <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3.5">
         <div>
-          <h2 className="text-sm font-bold text-slate-900">策略參數設定</h2>
+          <h2 className="text-sm font-bold text-slate-900">接刀買入參數設定</h2>
           <p className="mt-0.5 text-xs text-slate-500">
-            調整參數將自動即時試算（不修改資料庫）
+            直接輸入百分比即自動試算，無須依賴行情抓取
           </p>
         </div>
         <span
@@ -114,7 +111,7 @@ export function StrategyParamsForm({
           }`}
         >
           {savedLotsCount > 0 && !simulateNewMode
-            ? `實戰 · ${savedLotsCount} 筆持股`
+            ? `加碼 · ${savedLotsCount} 筆持股`
             : "新建倉試算"}
         </span>
       </div>
@@ -138,7 +135,7 @@ export function StrategyParamsForm({
       <div className="mt-4 grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-1">
         <NumberInput
           id="param-budget"
-          label="基礎總預算"
+          label="投入總預算"
           specKey="budget"
           prefix="$"
           step="100"
@@ -156,7 +153,7 @@ export function StrategyParamsForm({
         />
         <NumberInput
           id="param-base-ratio"
-          label="底倉比例"
+          label="初始底倉比例"
           specKey="base_ratio"
           suffix="%"
           step="1"
@@ -173,61 +170,64 @@ export function StrategyParamsForm({
           value={form.current_price}
           onChange={(v) => onChange({ current_price: v })}
         />
-        <NumberInput
-          id="param-atr14"
-          label="14 日波動率"
-          specKey="atr_14_pct"
-          suffix="%"
-          step="0.01"
-          value={form.atr_14_pct_input}
-          onChange={(v) => onChange({ atr_14_pct_input: v })}
-        />
-        <NumberInput
-          id="param-atr50"
-          label="50 日波動率"
-          specKey="atr_50_pct"
-          suffix="%"
-          step="0.01"
-          value={form.atr_50_pct_input}
-          onChange={(v) => onChange({ atr_50_pct_input: v })}
-        />
-        <NumberInput
-          id="param-realized-profit"
-          label="累計已實現毛利"
-          specKey="realized_profit"
-          prefix="$"
-          step="0.01"
-          value={form.realized_profit}
-          onChange={(v) => onChange({ realized_profit: v })}
-        />
-        <NumberInput
-          id="param-realized-fees"
-          label="累計已結算手續費"
-          specKey="realized_fees"
-          prefix="$"
-          step="0.01"
-          value={form.realized_fees}
-          onChange={(v) => onChange({ realized_fees: v })}
-        />
-        <NumberInput
-          id="param-base-profit-pool"
-          label="底倉獲利池"
-          specKey="base_profit_pool"
-          prefix="$"
-          step="0.01"
-          value={form.base_profit_pool}
-          onChange={(v) => onChange({ base_profit_pool: v })}
-        />
       </div>
 
-      {/* Broker Fee Schedule */}
+      {/* Direct Percentage Grid Parameters */}
+      <div className="mt-4 border-t border-slate-100 pt-3.5">
+        <div className="mb-3 flex items-baseline justify-between gap-1">
+          <span className="text-xs font-semibold text-slate-700">
+            分批接刀百分比參數
+          </span>
+          <span className="text-[10px] text-slate-400">正規時段 RTH</span>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <NumberInput
+            id="param-grid-step"
+            label="接刀間隔"
+            specKey="grid_step_pct"
+            suffix="%"
+            step="0.1"
+            value={form.grid_step_pct_input}
+            onChange={(v) => onChange({ grid_step_pct_input: v })}
+          />
+          <NumberInput
+            id="param-max-depth"
+            label="最大接刀深度"
+            specKey="max_depth_pct"
+            suffix="%"
+            step="1"
+            value={form.max_depth_pct_input}
+            onChange={(v) => onChange({ max_depth_pct_input: v })}
+          />
+          <NumberInput
+            id="param-trail-buffer"
+            label="追蹤反彈緩衝"
+            specKey="trail_buffer_pct"
+            suffix="%"
+            step="0.05"
+            value={form.trail_buffer_pct_input}
+            onChange={(v) => onChange({ trail_buffer_pct_input: v })}
+          />
+          <NumberInput
+            id="param-stop-limit-slippage"
+            label="止損限價滑點"
+            specKey="stop_limit_slippage_pct"
+            suffix="%"
+            step="0.05"
+            value={form.stop_limit_slippage_pct_input}
+            onChange={(v) => onChange({ stop_limit_slippage_pct_input: v })}
+          />
+        </div>
+      </div>
+
+      {/* Broker Buy Fee Schedule */}
       <div className="mt-4 border-t border-slate-100 pt-3.5">
         <div className="flex items-baseline justify-between gap-1">
           <label
             htmlFor="param-fee-preset"
             className="text-xs font-semibold text-slate-700"
           >
-            券商手續費方案
+            買入手續費方案
           </label>
           <span className="font-mono text-[10px] text-slate-400">
             fee_preset
@@ -289,67 +289,6 @@ export function StrategyParamsForm({
               placeholder="無上限"
               value={form.fee_max_pct_input}
               onChange={(v) => onChange({ fee_max_pct_input: v })}
-            />
-          </div>
-        )}
-      </div>
-
-      {/* Advanced ATR Multipliers */}
-      <div className="mt-4 border-t border-slate-100 pt-3.5">
-        <button
-          type="button"
-          onClick={() => setAdvancedOpen((prev) => !prev)}
-          className="flex w-full items-center justify-between text-xs font-semibold text-slate-700 hover:text-slate-900"
-        >
-          <span>VAG Grid ATR 倍數參數</span>
-          {advancedOpen ? (
-            <ChevronUp className="h-4 w-4 text-slate-400" />
-          ) : (
-            <ChevronDown className="h-4 w-4 text-slate-400" />
-          )}
-        </button>
-
-        {advancedOpen && (
-          <div className="mt-3 grid grid-cols-2 gap-3">
-            <NumberInput
-              id="param-grid-step"
-              label="網格間距倍數"
-              specKey="grid_step_atr_mult"
-              step="0.05"
-              value={form.grid_step_atr_mult}
-              onChange={(v) => onChange({ grid_step_atr_mult: v })}
-            />
-            <NumberInput
-              id="param-trail-buffer"
-              label="追蹤緩衝倍數"
-              specKey="trail_buffer_atr_mult"
-              step="0.05"
-              value={form.trail_buffer_atr_mult}
-              onChange={(v) => onChange({ trail_buffer_atr_mult: v })}
-            />
-            <NumberInput
-              id="param-stop-limit-slippage"
-              label="止損限價滑點倍數"
-              specKey="stop_limit_slippage_atr_mult"
-              step="0.01"
-              value={form.stop_limit_slippage_atr_mult}
-              onChange={(v) => onChange({ stop_limit_slippage_atr_mult: v })}
-            />
-            <NumberInput
-              id="param-take-profit"
-              label="停利間距倍數"
-              specKey="take_profit_atr_mult"
-              step="0.05"
-              value={form.take_profit_atr_mult}
-              onChange={(v) => onChange({ take_profit_atr_mult: v })}
-            />
-            <NumberInput
-              id="param-max-depth"
-              label="最大深度倍數"
-              specKey="max_depth_atr_mult"
-              step="0.5"
-              value={form.max_depth_atr_mult}
-              onChange={(v) => onChange({ max_depth_atr_mult: v })}
             />
           </div>
         )}

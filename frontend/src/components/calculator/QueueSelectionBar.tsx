@@ -1,5 +1,4 @@
 import {
-  AlertTriangle,
   ArrowRight,
   CheckSquare,
   ClipboardPlus,
@@ -42,7 +41,6 @@ export function QueueSelectionBar({
   onQueued,
 }: QueueSelectionBarProps) {
   const [modalOpen, setModalOpen] = useState(false);
-  const [outsideRth, setOutsideRth] = useState(true);
   const [initialStatus, setInitialStatus] =
     useState<QueueInitialStatus>("pending_review");
   const [preview, setPreview] = useState<OrderPreviewResponse | null>(null);
@@ -57,19 +55,13 @@ export function QueueSelectionBar({
   );
 
   const selectedDrafts = useMemo(
-    () => collectSelectedDrafts(result, selectedKeys, { outsideRth }),
-    [result, selectedKeys, outsideRth],
-  );
-
-  const selectedBundleCount = useMemo(
-    () => allCandidates.filter((item) => selectedKeys.has(item.key)).length,
-    [allCandidates, selectedKeys],
+    () => collectSelectedDrafts(result, selectedKeys),
+    [result, selectedKeys],
   );
 
   const allSelected =
     allKeys.length > 0 && allKeys.every((key) => selectedKeys.has(key));
 
-  // Fetch order preview whenever modal is open or outsideRth changes
   useEffect(() => {
     if (!modalOpen || selectedDrafts.length === 0) {
       return;
@@ -140,18 +132,14 @@ export function QueueSelectionBar({
       <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-sky-200/80 bg-sky-50/70 px-4 py-3 shadow-2xs sm:px-5">
         <div className="flex flex-wrap items-center gap-3 text-xs">
           <span className="font-bold text-slate-900">
-            半自動下單勾選（Human-in-the-Loop）
+            獨立買單勾選（正規交易時段 RTH）
           </span>
           <span className="text-slate-600">
             已勾選{" "}
             <strong className="tabular-nums font-mono text-sky-800">
-              {selectedBundleCount}
-            </strong>{" "}
-            組掛單（共{" "}
-            <strong className="tabular-nums font-mono text-sky-800">
               {selectedDrafts.length}
             </strong>{" "}
-            筆母／子委託）
+            筆獨立買單
           </span>
           <button
             type="button"
@@ -168,7 +156,7 @@ export function QueueSelectionBar({
             ) : (
               <>
                 <CheckSquare className="h-3.5 w-3.5 text-sky-600" />
-                <span>全選可掛單 ({allKeys.length} 組)</span>
+                <span>全選可掛買單 ({allKeys.length} 筆)</span>
               </>
             )}
           </button>
@@ -207,10 +195,10 @@ export function QueueSelectionBar({
                   id="order-preview-title"
                   className="text-base font-bold text-slate-900"
                 >
-                  委託預檢與加入審查佇列（Order Preview）
+                  買單預檢與加入審查佇列（Order Preview）
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  此步驟僅進行券商規則預檢並寫入待審佇列，<strong>尚不會</strong>實際送出至券商
+                  所有委託皆對齊美股正規交易時段（Rth=TRUE）；此步驟僅寫入待審佇列，<strong>尚不會</strong>實際送出
                 </p>
               </div>
               <button
@@ -227,15 +215,9 @@ export function QueueSelectionBar({
             {/* Options Strip */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/80 px-6 py-3 text-xs">
               <div className="flex flex-wrap items-center gap-4">
-                <label className="flex cursor-pointer items-center gap-2 font-medium text-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={outsideRth}
-                    onChange={(e) => setOutsideRth(e.target.checked)}
-                    className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
-                  />
-                  <span>啟用盤前盤後成交（outside_rth）</span>
-                </label>
+                <span className="rounded-md border border-slate-200 bg-white px-2.5 py-1 font-mono text-[11px] font-semibold text-slate-700">
+                  正規交易時段 · Rth=TRUE
+                </span>
 
                 <div className="flex items-center gap-2">
                   <span className="text-slate-500">入列初始狀態：</span>
@@ -277,7 +259,7 @@ export function QueueSelectionBar({
               {previewLoading ? (
                 <div className="flex min-h-[180px] flex-col items-center justify-center text-slate-500">
                   <Loader2 className="h-6 w-6 animate-spin text-sky-600" />
-                  <p className="mt-2 text-xs">正在透過 BrokerAdapter 預檢委託…</p>
+                  <p className="mt-2 text-xs">正在預檢獨立買單…</p>
                 </div>
               ) : previewError ? (
                 <div
@@ -287,133 +269,94 @@ export function QueueSelectionBar({
                   {previewError}
                 </div>
               ) : preview ? (
-                <div className="space-y-4">
-                  {/* Warnings summary */}
-                  {preview.previews.some((p) => p.warnings.length > 0) && (
-                    <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-xs text-amber-900">
-                      <div className="flex items-center gap-1.5 font-semibold">
-                        <AlertTriangle className="h-4 w-4 text-amber-600" />
-                        <span>券商預檢注意事項</span>
-                      </div>
-                      <ul className="mt-1.5 list-disc space-y-1 pl-5">
-                        {Array.from(
-                          new Set(
-                            preview.previews.flatMap((p) =>
-                              p.warnings.map((w) => `${w.code}: ${w.message}`),
-                            ),
-                          ),
-                        ).map((msg) => (
-                          <li key={msg}>{msg}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-
-                  <div className="overflow-x-auto rounded-xl border border-slate-200">
-                    <table className="w-full min-w-[700px] border-collapse text-left text-xs">
-                      <thead>
-                        <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-500">
-                          <th className="px-3.5 py-2.5">標的 / 來源</th>
-                          <th className="px-3 py-2.5">方向 / 單別</th>
-                          <th className="px-3 py-2.5 text-right">股數</th>
-                          <th className="px-3 py-2.5 text-right">
-                            觸發 / 止損 / 限價
-                          </th>
-                          <th className="px-3 py-2.5 text-right">追蹤緩衝</th>
-                          <th className="px-3 py-2.5 text-right">預估金額</th>
-                          <th className="px-3.5 py-2.5 text-right">
-                            預估手續費
-                          </th>
+                <div className="overflow-x-auto rounded-xl border border-slate-200">
+                  <table className="w-full min-w-[700px] border-collapse text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-500">
+                        <th className="px-3.5 py-2.5">標的 / 來源</th>
+                        <th className="px-3 py-2.5">方向 / 單別</th>
+                        <th className="px-3 py-2.5 text-right">股數</th>
+                        <th className="px-3 py-2.5 text-right">
+                          觸發 / 止損 / 限價
+                        </th>
+                        <th className="px-3 py-2.5 text-right">追蹤緩衝</th>
+                        <th className="px-3 py-2.5 text-right">預估金額</th>
+                        <th className="px-3.5 py-2.5 text-right">
+                          預估手續費
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {preview.previews.map((item, idx) => (
+                        <tr
+                          key={`${item.symbol}-${item.source_kind}-${item.grid_level ?? idx}`}
+                          className="bg-white"
+                        >
+                          <td className="px-3.5 py-2.5">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono font-bold text-slate-900">
+                                {item.symbol}
+                              </span>
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                                {SOURCE_KIND_LABELS[item.source_kind]}
+                              </span>
+                              {item.grid_level !== null && (
+                                <span className="rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white">
+                                  L{item.grid_level}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <div className="flex items-center gap-1.5">
+                              <span className="rounded bg-emerald-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-800">
+                                {item.side}
+                              </span>
+                              <span className="font-mono font-semibold text-slate-700">
+                                {item.order_type}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="tabular-nums px-3 py-2.5 text-right font-mono font-semibold text-slate-900">
+                            {formatShares(item.shares)}
+                          </td>
+                          <td className="tabular-nums px-3 py-2.5 text-right font-mono text-slate-700">
+                            {[
+                              item.trigger_price
+                                ? `觸 ${formatPrice(item.trigger_price)}`
+                                : null,
+                              item.stop_price
+                                ? `止 ${formatPrice(item.stop_price)}`
+                                : null,
+                              item.limit_price
+                                ? `限 ${formatPrice(item.limit_price)}`
+                                : null,
+                            ]
+                              .filter(Boolean)
+                              .join(" / ")}
+                          </td>
+                          <td className="tabular-nums px-3 py-2.5 text-right font-mono text-slate-500">
+                            {item.trail_pct
+                              ? formatPercent(item.trail_pct)
+                              : "—"}
+                          </td>
+                          <td className="tabular-nums px-3 py-2.5 text-right font-mono font-semibold text-slate-900">
+                            {formatCurrency(item.estimated_notional)}
+                          </td>
+                          <td className="tabular-nums px-3.5 py-2.5 text-right font-mono text-rose-700">
+                            {formatCurrency(item.estimated_fee)}
+                          </td>
                         </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {preview.previews.map((item, idx) => {
-                          const isChild =
-                            item.source_kind === "reverse_buy" ||
-                            item.source_kind === "reverse_sell";
-                          return (
-                            <tr
-                              key={`${item.symbol}-${item.source_kind}-${idx}`}
-                              className={isChild ? "bg-slate-50/50" : "bg-white"}
-                            >
-                              <td className="px-3.5 py-2.5">
-                                <div className="flex items-center gap-1.5">
-                                  {isChild && (
-                                    <span className="font-mono text-slate-400">
-                                      └
-                                    </span>
-                                  )}
-                                  <span className="font-mono font-bold text-slate-900">
-                                    {item.symbol}
-                                  </span>
-                                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
-                                    {SOURCE_KIND_LABELS[item.source_kind]}
-                                  </span>
-                                  {item.grid_level !== null && (
-                                    <span className="rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white">
-                                      L{item.grid_level}
-                                    </span>
-                                  )}
-                                </div>
-                              </td>
-                              <td className="px-3 py-2.5">
-                                <div className="flex items-center gap-1.5">
-                                  <span
-                                    className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
-                                      item.side === "BUY"
-                                        ? "bg-emerald-100 text-emerald-800"
-                                        : "bg-rose-100 text-rose-800"
-                                    }`}
-                                  >
-                                    {item.side}
-                                  </span>
-                                  <span className="font-mono font-semibold text-slate-700">
-                                    {item.order_type}
-                                  </span>
-                                </div>
-                              </td>
-                              <td className="tabular-nums px-3 py-2.5 text-right font-mono font-semibold text-slate-900">
-                                {formatShares(item.shares)}
-                              </td>
-                              <td className="tabular-nums px-3 py-2.5 text-right font-mono text-slate-700">
-                                {[
-                                  item.trigger_price
-                                    ? `觸 ${formatPrice(item.trigger_price)}`
-                                    : null,
-                                  item.stop_price
-                                    ? `止 ${formatPrice(item.stop_price)}`
-                                    : null,
-                                  item.limit_price
-                                    ? `限 ${formatPrice(item.limit_price)}`
-                                    : null,
-                                ]
-                                  .filter(Boolean)
-                                  .join(" / ")}
-                              </td>
-                              <td className="tabular-nums px-3 py-2.5 text-right font-mono text-slate-500">
-                                {item.trail_pct
-                                  ? formatPercent(item.trail_pct)
-                                  : "—"}
-                              </td>
-                              <td className="tabular-nums px-3 py-2.5 text-right font-mono font-semibold text-slate-900">
-                                {formatCurrency(item.estimated_notional)}
-                              </td>
-                              <td className="tabular-nums px-3.5 py-2.5 text-right font-mono text-rose-700">
-                                {formatCurrency(item.estimated_fee)}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               ) : null}
             </div>
 
             <div className="flex items-center justify-between gap-3 border-t border-slate-100 bg-white px-6 py-4">
               <span className="text-xs text-slate-500">
-                共 {selectedDrafts.length} 筆委託將自動綁定父子單群組（order_group_id）
+                共 {selectedDrafts.length} 筆獨立買單將加入人工審查佇列
               </span>
               <div className="flex items-center gap-2.5">
                 <button

@@ -1,4 +1,4 @@
-"""Stateless VAG Grid calculator route."""
+"""Stateless buy-only grid planning calculator route."""
 
 from __future__ import annotations
 
@@ -13,8 +13,6 @@ from app.schemas.calculator import (
     ComputedLotSchema,
     FeeScheduleSchema,
     FutureGridLevelSchema,
-    ReverseBuySchema,
-    ReverseSellSchema,
     StrategyDashboardSchema,
     StrategyParamsSummarySchema,
 )
@@ -47,17 +45,11 @@ def calculator_compute(payload: CalculatorComputeRequest) -> CalculatorComputeRe
         budget=payload.budget,
         initial_price=payload.initial_price,
         base_ratio=payload.base_ratio,
-        grid_step_atr_mult=payload.grid_step_atr_mult,
-        trail_buffer_atr_mult=payload.trail_buffer_atr_mult,
-        stop_limit_slippage_atr_mult=payload.stop_limit_slippage_atr_mult,
-        take_profit_atr_mult=payload.take_profit_atr_mult,
-        max_depth_atr_mult=payload.max_depth_atr_mult,
-        realized_profit=payload.realized_profit,
-        realized_fees=payload.realized_fees,
-        base_profit_pool=payload.base_profit_pool,
+        grid_step_pct=payload.grid_step_pct,
+        trail_buffer_pct=payload.trail_buffer_pct,
+        stop_limit_slippage_pct=payload.stop_limit_slippage_pct,
+        max_depth_pct=payload.max_depth_pct,
         fee_schedule=fee_schedule,
-        atr_14_pct=payload.atr_14_pct,
-        atr_50_pct=payload.atr_50_pct,
         holdings=tuple(
             HoldingLotInput(
                 id=lot.id,
@@ -88,11 +80,10 @@ def calculator_compute(payload: CalculatorComputeRequest) -> CalculatorComputeRe
             max_pct=fmt_ratio(resolved_fee.max_pct) if resolved_fee.max_pct is not None else None,
         ),
         params_summary=StrategyParamsSummarySchema(
-            effective_atr_pct=fmt_ratio(params_summary.effective_atr_pct),
             grid_step_pct=fmt_ratio(params_summary.grid_step_pct),
             trail_buffer_pct=fmt_ratio(params_summary.trail_buffer_pct),
             stop_limit_slippage_pct=fmt_ratio(params_summary.stop_limit_slippage_pct),
-            take_profit_pct=fmt_ratio(params_summary.take_profit_pct),
+            max_depth_pct=fmt_ratio(params_summary.max_depth_pct),
             total_grid_levels=params_summary.total_grid_levels,
             remaining_grid_levels=params_summary.remaining_grid_levels,
             max_safe_drop_pct=fmt_ratio(params_summary.max_safe_drop_pct),
@@ -105,18 +96,8 @@ def calculator_compute(payload: CalculatorComputeRequest) -> CalculatorComputeRe
                 fmt_price(dashboard.average_cost) if dashboard.average_cost is not None else None
             ),
             budget=fmt_price(dashboard.budget),
-            realized_profit=fmt_price(dashboard.realized_profit),
-            realized_fees=fmt_price(dashboard.realized_fees),
             open_buy_fees=fmt_price(dashboard.open_buy_fees),
-            total_fees_paid=fmt_price(dashboard.total_fees_paid),
-            net_realized_profit=fmt_price(dashboard.net_realized_profit),
-            realized_fee_drag_pct=(
-                fmt_ratio(dashboard.realized_fee_drag_pct)
-                if dashboard.realized_fee_drag_pct is not None
-                else None
-            ),
             effective_budget=fmt_price(dashboard.effective_budget),
-            base_profit_pool=fmt_price(dashboard.base_profit_pool),
             invested_capital=fmt_price(dashboard.invested_capital),
             remaining_cash=fmt_price(dashboard.remaining_cash),
             utilization_pct=fmt_ratio(dashboard.utilization_pct),
@@ -138,49 +119,6 @@ def calculator_compute(payload: CalculatorComputeRequest) -> CalculatorComputeRe
                 filled_at=lot.filled_at,
                 note=lot.note,
                 buy_fee=fmt_price(lot.buy_fee),
-                take_profit_price=(
-                    fmt_price(lot.take_profit_price) if lot.take_profit_price is not None else None
-                ),
-                take_profit_trail_pct=(
-                    fmt_ratio(lot.take_profit_trail_pct)
-                    if lot.take_profit_trail_pct is not None
-                    else None
-                ),
-                take_profit_reached=lot.take_profit_reached,
-                expected_profit=(
-                    fmt_price(lot.expected_profit) if lot.expected_profit is not None else None
-                ),
-                estimated_sell_fee=(
-                    fmt_price(lot.estimated_sell_fee)
-                    if lot.estimated_sell_fee is not None
-                    else None
-                ),
-                expected_net_profit=(
-                    fmt_price(lot.expected_net_profit)
-                    if lot.expected_net_profit is not None
-                    else None
-                ),
-                fee_drag_pct=(
-                    fmt_ratio(lot.fee_drag_pct) if lot.fee_drag_pct is not None else None
-                ),
-                projected_base_pool=(
-                    fmt_price(lot.projected_base_pool)
-                    if lot.projected_base_pool is not None
-                    else None
-                ),
-                retain_shares=lot.retain_shares,
-                sell_shares=lot.sell_shares,
-                reverse_buy=(
-                    ReverseBuySchema(
-                        buy_trigger_price=fmt_price(lot.reverse_buy.buy_trigger_price),
-                        buy_trail_pct=fmt_ratio(lot.reverse_buy.buy_trail_pct),
-                        buy_max_price=fmt_price(lot.reverse_buy.buy_max_price),
-                        buy_stop_limit_price=fmt_price(lot.reverse_buy.buy_stop_limit_price),
-                        shares=lot.reverse_buy.shares,
-                    )
-                    if lot.reverse_buy is not None
-                    else None
-                ),
             )
             for lot in result.holdings
         ],
@@ -194,23 +132,7 @@ def calculator_compute(payload: CalculatorComputeRequest) -> CalculatorComputeRe
                 buy_shares=grid_level.buy_shares,
                 estimated_buy_fee=fmt_price(grid_level.estimated_buy_fee),
                 cumulative_investment=fmt_price(grid_level.cumulative_investment),
-                take_profit_price=fmt_price(grid_level.take_profit_price),
                 breached=grid_level.breached,
-                reverse_sell=ReverseSellSchema(
-                    sell_trigger_price=fmt_price(grid_level.reverse_sell.sell_trigger_price),
-                    sell_trail_pct=fmt_ratio(grid_level.reverse_sell.sell_trail_pct),
-                    expected_profit=fmt_price(grid_level.reverse_sell.expected_profit),
-                    estimated_sell_fee=fmt_price(grid_level.reverse_sell.estimated_sell_fee),
-                    expected_net_profit=fmt_price(grid_level.reverse_sell.expected_net_profit),
-                    fee_drag_pct=(
-                        fmt_ratio(grid_level.reverse_sell.fee_drag_pct)
-                        if grid_level.reverse_sell.fee_drag_pct is not None
-                        else None
-                    ),
-                    projected_base_pool=fmt_price(grid_level.reverse_sell.projected_base_pool),
-                    retain_shares=grid_level.reverse_sell.retain_shares,
-                    sell_shares=grid_level.reverse_sell.sell_shares,
-                ),
             )
             for grid_level in result.future_grid
         ],

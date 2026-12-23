@@ -17,7 +17,6 @@ import { StrategyParamsForm } from "../components/calculator/StrategyParamsForm"
 import { SymbolMarketBar } from "../components/calculator/SymbolMarketBar";
 import { useApp } from "../context/useApp";
 import type {
-  AtrSource,
   CalculatorComputeResponse,
   HoldingResponse,
   LotInput,
@@ -28,7 +27,7 @@ import {
   buildComputeRequest,
   DEFAULT_CALCULATOR_FORM,
   pctInputToRatio,
-  ratioToPctInput,
+  suggestParamsFromAtr,
   type CalculatorFormState,
 } from "../utils/calculatorForm";
 
@@ -56,10 +55,6 @@ export function CalculatorPage() {
   const [marketData, setMarketData] = useState<MarketDataResponse | null>(null);
   const [marketLoading, setMarketLoading] = useState(false);
   const [marketError, setMarketError] = useState<string | null>(null);
-  const [atrMeta, setAtrMeta] = useState<{
-    source: AtrSource | null;
-    date: string | null;
-  }>({ source: null, date: null });
 
   const [result, setResult] = useState<CalculatorComputeResponse | null>(null);
   const [selectedOrderKeys, setSelectedOrderKeys] = useState<Set<string>>(
@@ -86,7 +81,7 @@ export function CalculatorPage() {
     [loadedHolding],
   );
 
-  // Load saved holding when activeSymbol or sessionVersion changes
+  // Load saved holding (and optional cached market reference) when activeSymbol changes
   useEffect(() => {
     if (bootstrapLoading) {
       return;
@@ -123,11 +118,6 @@ export function CalculatorPage() {
           return prev?.symbol === holding.symbol ? prev : null;
         });
         setMarketError(null);
-        setAtrMeta(
-          cachedMarket && holding.atr_source !== "manual"
-            ? { source: "fetched", date: cachedMarket.trading_date }
-            : { source: holding.atr_source, date: holding.atr_date },
-        );
         setForm(applyMarketDataToHoldingForm(holding, cachedMarket));
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") {
@@ -175,16 +165,11 @@ export function CalculatorPage() {
           setSelectedOrderKeys((prev) => {
             if (prev.size === 0) return prev;
             const nextValid = new Set<string>();
-            if (res.mode === "new") {
-              if (res.holdings.some((lot) => lot.type === "base" && lot.shares >= 1)) {
-                nextValid.add("initial-base");
-              }
-            } else {
-              res.holdings.forEach((lot, idx) => {
-                if (lot.type === "grid" && lot.sell_shares >= 1 && lot.take_profit_price) {
-                  nextValid.add(`holding-tp-${lot.id ?? idx}`);
-                }
-              });
+            if (
+              res.mode === "new" &&
+              res.holdings.some((lot) => lot.type === "base" && lot.shares >= 1)
+            ) {
+              nextValid.add("initial-base");
             }
             res.future_grid.forEach((lvl) => {
               if (lvl.buy_shares >= 1) {
@@ -233,14 +218,25 @@ export function CalculatorPage() {
   }, []);
 
   const handleFormChange = useCallback((patch: Partial<CalculatorFormState>) => {
-    if (
-      patch.atr_14_pct_input !== undefined ||
-      patch.atr_50_pct_input !== undefined
-    ) {
-      setAtrMeta({ source: "manual", date: null });
-    }
     setForm((prev) => ({ ...prev, ...patch }));
   }, []);
+
+  const handleApplyAtrSuggestion = useCallback(
+    (atr14Pct: string, atr50Pct: string) => {
+      const suggestion = suggestParamsFromAtr(atr14Pct, atr50Pct);
+      if (!suggestion) {
+        notify("error", "無法套用 ATR 建議值", "參考波動率數值無效");
+        return;
+      }
+      setForm((prev) => ({ ...prev, ...suggestion }));
+      notify(
+        "success",
+        "已依參考 ATR 帶入建議百分比",
+        `間隔 ${suggestion.grid_step_pct_input}% · 追蹤 ${suggestion.trail_buffer_pct_input}% · 滑點 ${suggestion.stop_limit_slippage_pct_input}% · 最大深度 ${suggestion.max_depth_pct_input}%`,
+      );
+    },
+    [notify],
+  );
 
   const handleSelectSavedSymbol = useCallback(
     (sym: string) => {
@@ -293,28 +289,15 @@ export function CalculatorPage() {
         }
 
         setMarketData(market);
-        setAtrMeta({ source: "fetched", date: market.trading_date });
-
-        const atr14Input = ratioToPctInput(market.atr_14_pct, "2.00");
-        const atr50Input = ratioToPctInput(market.atr_50_pct, "1.90");
 
         if (targetHolding) {
-          setForm(
-            applyMarketDataToHoldingForm(targetHolding, market, {
-              overrideManualAtr: true,
-            }),
-          );
+          setForm(applyMarketDataToHoldingForm(targetHolding, market));
         } else {
           setForm((prev) => ({
             ...prev,
             symbol: market.symbol,
             initial_price: market.close,
             current_price: market.close,
-            realized_profit: "0",
-            realized_fees: "0",
-            base_profit_pool: "0",
-            atr_14_pct_input: atr14Input,
-            atr_50_pct_input: atr50Input,
           }));
         }
 
@@ -325,8 +308,8 @@ export function CalculatorPage() {
           fallbackHit ? "warning" : "success",
           fallbackHit
             ? `${market.symbol} 已啟用 Demo 歷史快照降級`
-            : `已更新 ${market.symbol} 收盤行情與 ATR`,
-          `交易日 ${market.trading_date} · 收盤 $${market.close}`,
+            : `已載入 ${market.symbol} 參考行情與 ATR`,
+          `交易日 ${market.trading_date} · 收盤 $${market.close}（可點擊「依 ATR 一鍵帶入建議值」）`,
         );
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") {
@@ -347,11 +330,22 @@ export function CalculatorPage() {
   const handleSaveParams = useCallback(async () => {
     const sym = form.symbol.trim().toUpperCase();
     const baseRatio = pctInputToRatio(form.base_ratio_pct);
-    const atr14 = pctInputToRatio(form.atr_14_pct_input);
-    const atr50 = pctInputToRatio(form.atr_50_pct_input);
+    const gridStepPct = pctInputToRatio(form.grid_step_pct_input);
+    const trailBufferPct = pctInputToRatio(form.trail_buffer_pct_input);
+    const stopLimitSlippagePct = pctInputToRatio(
+      form.stop_limit_slippage_pct_input,
+    );
+    const maxDepthPct = pctInputToRatio(form.max_depth_pct_input);
 
-    if (!sym || !baseRatio) {
-      notify("error", "參數不完整", "請確認代號與底倉比例為有效數值");
+    if (
+      !sym ||
+      !baseRatio ||
+      !gridStepPct ||
+      !trailBufferPct ||
+      !stopLimitSlippagePct ||
+      !maxDepthPct
+    ) {
+      notify("error", "參數不完整", "請確認代號、底倉比例與各項百分比為有效數值");
       return;
     }
 
@@ -371,14 +365,10 @@ export function CalculatorPage() {
         budget: form.budget.trim(),
         initial_price: form.initial_price.trim(),
         base_ratio: baseRatio,
-        grid_step_atr_mult: form.grid_step_atr_mult.trim(),
-        trail_buffer_atr_mult: form.trail_buffer_atr_mult.trim(),
-        stop_limit_slippage_atr_mult: form.stop_limit_slippage_atr_mult.trim(),
-        take_profit_atr_mult: form.take_profit_atr_mult.trim(),
-        max_depth_atr_mult: form.max_depth_atr_mult.trim(),
-        realized_profit: form.realized_profit.trim(),
-        realized_fees: form.realized_fees.trim() || "0",
-        base_profit_pool: form.base_profit_pool.trim(),
+        grid_step_pct: gridStepPct,
+        trail_buffer_pct: trailBufferPct,
+        stop_limit_slippage_pct: stopLimitSlippagePct,
+        max_depth_pct: maxDepthPct,
         fee_preset: form.fee_preset,
         ...(form.fee_preset !== "zero"
           ? {
@@ -388,10 +378,6 @@ export function CalculatorPage() {
               fee_max_pct: feeMaxPct,
             }
           : {}),
-        atr_14_pct: atr14,
-        atr_50_pct: atr50,
-        atr_source: atr14 && atr50 ? (atrMeta.source ?? "manual") : null,
-        atr_date: atr14 && atr50 ? atrMeta.date : null,
       });
 
       setLoadedHolding(updated);
@@ -407,7 +393,7 @@ export function CalculatorPage() {
     } finally {
       setSaving(false);
     }
-  }, [form, atrMeta, refreshSymbols, notify]);
+  }, [form, refreshSymbols, notify]);
 
   const handleToggleOrderKey = useCallback((key: string) => {
     setSelectedOrderKeys((prev) => {
@@ -440,8 +426,8 @@ export function CalculatorPage() {
       await refreshOrderBadge();
       notify(
         "success",
-        `已加入 ${count} 筆委託至審查佇列`,
-        "已為您切換至「下單審查佇列」進行最終覆核與確認送出。",
+        `已加入 ${count} 筆買單至審查佇列`,
+        "已為您切換至「下單審查佇列」進行覆核與管理。",
       );
       setActiveTab("orders");
     },
@@ -452,7 +438,7 @@ export function CalculatorPage() {
 
   return (
     <div className="space-y-5">
-      {/* Top Bar: Ticker Selector & Market Data */}
+      {/* Top Bar: Ticker Selector & Optional Market Reference */}
       <SymbolMarketBar
         savedSymbols={symbols}
         activeSymbol={form.symbol}
@@ -463,6 +449,7 @@ export function CalculatorPage() {
         onLookupSymbol={(sym) => {
           void handleLookupSymbol(sym);
         }}
+        onApplyAtrSuggestion={handleApplyAtrSuggestion}
       />
 
       {/* Main Split Workspace */}
@@ -487,7 +474,7 @@ export function CalculatorPage() {
           />
         </div>
 
-        {/* Right: KPIs, Recharts, and Order Tables */}
+        {/* Right: KPIs, Recharts, and Buy Grid Tables */}
         <div className="space-y-5 lg:col-span-8 xl:col-span-9">
           {computeError && (
             <div
@@ -535,7 +522,7 @@ export function CalculatorPage() {
                 <>
                   <Loader2 className="h-7 w-7 animate-spin text-sky-600" />
                   <p className="mt-3 text-sm font-medium text-slate-600">
-                    正在載入持股與試算 VAG Grid 策略…
+                    正在載入持股與試算分批接刀策略…
                   </p>
                 </>
               ) : (

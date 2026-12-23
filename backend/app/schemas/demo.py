@@ -8,7 +8,7 @@ from pydantic import BaseModel
 
 from app.config import AppMode
 
-BrokerKind = Literal["mock", "ibkr"]
+BrokerKind = Literal["mock"]
 
 
 class AppMetaResponse(BaseModel):

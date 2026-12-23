@@ -1,4 +1,4 @@
-"""Async Human-in-the-Loop order review queue and broker execution routes."""
+"""Async Human-in-the-Loop buy-only order review queue and broker execution routes."""
 
 from __future__ import annotations
 
@@ -53,13 +53,7 @@ def _to_order_draft(item: OrderDraftRequest) -> OrderDraft:
         stop_price=item.stop_price,
         limit_price=item.limit_price,
         trail_pct=item.trail_pct,
-        outside_rth=item.outside_rth,
-        source_lot_id=item.source_lot_id,
         grid_level=item.grid_level,
-        order_group_id=item.order_group_id,
-        parent_order_id=item.parent_order_id,
-        client_ref=item.client_ref,
-        parent_client_ref=item.parent_client_ref,
         estimated_fee=item.estimated_fee,
     )
 
@@ -70,7 +64,6 @@ def _to_preview_schema(preview: OrderPreview) -> OrderPreviewItemSchema:
         side=preview.side,
         order_type=preview.order_type,
         source_kind=preview.source_kind,
-        source_lot_id=preview.source_lot_id,
         grid_level=preview.grid_level,
         shares=preview.shares,
         trigger_price=(
@@ -79,7 +72,6 @@ def _to_preview_schema(preview: OrderPreview) -> OrderPreviewItemSchema:
         stop_price=fmt_price(preview.stop_price) if preview.stop_price is not None else None,
         limit_price=fmt_price(preview.limit_price) if preview.limit_price is not None else None,
         trail_pct=fmt_ratio(preview.trail_pct) if preview.trail_pct is not None else None,
-        outside_rth=preview.outside_rth,
         reference_price=fmt_price(preview.reference_price),
         estimated_notional=fmt_price(preview.estimated_notional),
         estimated_fee=fmt_price(preview.estimated_fee),
@@ -90,8 +82,6 @@ def _to_preview_schema(preview: OrderPreview) -> OrderPreviewItemSchema:
 def _to_order_response(order: StoredOrder) -> OrderResponse:
     return OrderResponse(
         id=order.id,
-        order_group_id=order.order_group_id,
-        parent_order_id=order.parent_order_id,
         broker_name=order.broker_name,
         broker_order_id=order.broker_order_id,
         idempotency_key=order.idempotency_key,
@@ -99,14 +89,12 @@ def _to_order_response(order: StoredOrder) -> OrderResponse:
         side=order.side,
         order_type=order.order_type,
         source_kind=order.source_kind,
-        source_lot_id=order.source_lot_id,
         grid_level=order.grid_level,
         shares=order.shares,
         trigger_price=(fmt_price(order.trigger_price) if order.trigger_price is not None else None),
         stop_price=fmt_price(order.stop_price) if order.stop_price is not None else None,
         limit_price=fmt_price(order.limit_price) if order.limit_price is not None else None,
         trail_pct=fmt_ratio(order.trail_pct) if order.trail_pct is not None else None,
-        outside_rth=order.outside_rth,
         estimated_notional=(
             fmt_price(order.estimated_notional) if order.estimated_notional is not None else None
         ),
@@ -194,13 +182,11 @@ async def submit_orders(
 async def list_orders(
     symbol: str | None = Query(default=None),
     status: OrderStatus | None = Query(default=None),
-    order_group_id: str | None = Query(default=None),
     broker: BrokerAdapter = Depends(get_broker_adapter),
 ) -> OrdersListResponse:
     orders = await broker.list_orders(
         symbol=symbol,
         status=status,
-        order_group_id=order_group_id,
     )
     return OrdersListResponse(orders=[_to_order_response(item) for item in orders])
 

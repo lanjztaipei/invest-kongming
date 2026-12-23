@@ -10,7 +10,6 @@ from app.db.models import (
     HoldingModel,
     OrderModel,
     OrderSubmissionModel,
-    SettlementRecordModel,
 )
 from app.db.session import create_db_engine, create_session_factory
 
@@ -22,7 +21,6 @@ __all__ = [
     "HoldingModel",
     "OrderModel",
     "OrderSubmissionModel",
-    "SettlementRecordModel",
     "create_db_engine",
     "create_session_factory",
 ]

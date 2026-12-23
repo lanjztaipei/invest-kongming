@@ -17,7 +17,6 @@ import { apiRequest } from "./client";
 export interface ListOrdersFilters {
   symbol?: string;
   status?: OrderStatus;
-  order_group_id?: string;
 }
 
 export function fetchBrokerHealth(
@@ -74,9 +73,6 @@ export function listOrders(
   }
   if (filters.status) {
     params.set("status", filters.status);
-  }
-  if (filters.order_group_id) {
-    params.set("order_group_id", filters.order_group_id);
   }
   const qs = params.toString();
   const url = qs ? `/api/v1/orders?${qs}` : "/api/v1/orders";
