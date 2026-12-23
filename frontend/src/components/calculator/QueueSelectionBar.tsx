@@ -2,6 +2,7 @@ import {
   ArrowRight,
   CheckSquare,
   ClipboardPlus,
+  Download,
   Loader2,
   Square,
   X,
@@ -10,6 +11,7 @@ import { useEffect, useMemo, useState } from "react";
 import { getErrorMessage, previewOrders, queueOrders } from "../../api";
 import type {
   CalculatorComputeResponse,
+  DecimalString,
   OrderPreviewResponse,
   QueueInitialStatus,
 } from "../../types/api";
@@ -24,23 +26,29 @@ import {
   collectSelectedDrafts,
   SOURCE_KIND_LABELS,
 } from "../../utils/orderMapper";
+import { TwsExportModal } from "../orders/TwsExportModal";
 
 export interface QueueSelectionBarProps {
   result: CalculatorComputeResponse;
+  currentPrice?: DecimalString | null;
   selectedKeys: ReadonlySet<string>;
   onSelectAll: (keys: string[]) => void;
   onClearSelection: () => void;
   onQueued: (count: number) => void;
+  onExportedCsv?: (filename: string, rowCount: number) => void;
 }
 
 export function QueueSelectionBar({
   result,
+  currentPrice,
   selectedKeys,
   onSelectAll,
   onClearSelection,
   onQueued,
+  onExportedCsv,
 }: QueueSelectionBarProps) {
   const [modalOpen, setModalOpen] = useState(false);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
   const [initialStatus, setInitialStatus] =
     useState<QueueInitialStatus>("pending_review");
   const [preview, setPreview] = useState<OrderPreviewResponse | null>(null);
@@ -162,17 +170,40 @@ export function QueueSelectionBar({
           </button>
         </div>
 
-        <button
-          type="button"
-          disabled={selectedDrafts.length === 0}
-          onClick={() => setModalOpen(true)}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          <ClipboardPlus className="h-4 w-4 text-sky-400" />
-          <span>預檢並送入待審佇列</span>
-          <ArrowRight className="h-3.5 w-3.5" />
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={selectedDrafts.length === 0}
+            onClick={() => setExportModalOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Download className="h-4 w-4" />
+            <span>匯出 TWS .csv</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={selectedDrafts.length === 0}
+            onClick={() => setModalOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <ClipboardPlus className="h-4 w-4 text-sky-400" />
+            <span>預檢並送入待審佇列</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
       </section>
+
+      <TwsExportModal
+        open={exportModalOpen}
+        drafts={selectedDrafts}
+        referencePrice={currentPrice || result.dashboard.anchor_price}
+        orderCount={selectedDrafts.length}
+        onExported={(filename, rowCount) => {
+          onExportedCsv?.(filename, rowCount);
+        }}
+        onClose={() => setExportModalOpen(false)}
+      />
 
       {/* Order Preview & Queue Modal */}
       {modalOpen && (

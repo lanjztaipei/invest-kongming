@@ -495,11 +495,19 @@ export function CalculatorPage() {
               />
               <QueueSelectionBar
                 result={result}
+                currentPrice={form.current_price.trim() || null}
                 selectedKeys={selectedOrderKeys}
                 onSelectAll={(keys) => setSelectedOrderKeys(new Set(keys))}
                 onClearSelection={() => setSelectedOrderKeys(new Set())}
                 onQueued={(count) => {
                   void handleOrdersQueued(count);
+                }}
+                onExportedCsv={(filename, rowCount) => {
+                  notify(
+                    "success",
+                    `已下載 ${filename}`,
+                    `共匯出 ${rowCount} 筆買單，請於 IBKR TWS BasketTrader 匯入並逐筆核對後再手動傳遞。`,
+                  );
                 }}
               />
               <HoldingsOrdersTable

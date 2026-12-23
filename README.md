@@ -30,7 +30,7 @@ Dockerfile               # Multi-stage 單容器映像（Node 22 編譯前端 + 
 backend/
 ├── alembic/             # Alembic 資料庫版本化遷移（0001～0004，純接刀百分比策略與獨立買單模型）
 ├── app/
-│   ├── core/            # 純函式策略核心（Decimal prec=40、XNYS 日曆、Wilder ATR 參考、買入手續費估算與複利對數網格運算）
+│   ├── core/            # 純函式策略核心（Decimal prec=40、XNYS 日曆、Wilder ATR 參考、買入手續費、複利對數網格與 TWS BasketTrader CSV 匯出）
 │   ├── db/              # SQLAlchemy 2.0 Typed ORM（PostgreSQL NUMERIC）與連線池
 │   ├── providers/       # 行情介面、yfinance 抓取器與 Demo 歷史 OHLC 降級快照（選用唯讀參考）
 │   ├── storage/         # PostgreSQL 持股管理、全域 ATR 快取與 Demo Session 隔離／TTL 清理
@@ -48,7 +48,7 @@ backend/
 frontend/
 ├── src/
 │   ├── api/             # 同源 API Client 與各端點封裝（統一錯誤解析與 credentials: same-origin）
-│   ├── components/      # 導覽列、百分比策略參數表單、Recharts 接刀階梯視覺化、持股與獨立買單審查元件
+│   ├── components/      # 導覽列、百分比策略參數表單、Recharts 接刀階梯視覺化、持股、獨立買單審查與 TWS CSV 匯出視窗元件
 │   ├── context/         # AppContext（模式徽章、Demo Session 重置、標的與待審徽章狀態）
 │   ├── pages/           # 三大核心畫面：CalculatorPage、HoldingsPage、OrdersPage
 │   ├── types/           # 嚴格對齊 docs/backend-spec.md 之 snake_case API 型別契約
@@ -214,3 +214,32 @@ docker run -d --name invest-kongming-local `
 | `POST` | `/api/v1/orders/{order_id}/reject` | 人工退回或拒單 |
 | `POST` | `/api/v1/orders/{order_id}/simulate-fill` | `demo` 模式專用：模擬訂單成交（支援覆寫 `actual_fee`） |
 | `POST` | `/api/v1/orders/{order_id}/simulate-cancel` | `demo` 模式專用：模擬已送出訂單撤單 |
+| `POST` | `/api/v1/orders/export-tws-csv` | 產出 IBKR TWS BasketTrader 可調整止損追蹤買單 `.csv`（支援試算草稿或佇列 `order_ids`） |
+
+## IBKR TWS BasketTrader 匯入操作指引
+
+本系統的策略試算頁（`CalculatorPage`）與人工審查訂單佇列（`OrdersPage`）皆提供一鍵匯出 **IBKR TWS BasketTrader `.csv`** 功能（預設檔名 `kongming-basket-{SYMBOL}-{YYYYMMDD}.csv` 或多標的 `MULTI`）：
+
+1. **挑選欲掛出的接刀買單**：
+   - **路線 A（直接由試算匯出）**：在策略試算頁完成參數設定後，勾選欲掛出的底倉或未來接刀買單，點擊底部工具列「**匯出 TWS .csv**」。
+   - **路線 B（由待審佇列匯出）**：先將候選買單送入「訂單審查」頁逐筆確認，勾選欲匯出的待審買單後點擊「**匯出 TWS .csv (N)**」。
+2. **設定匯出選項並下載**：
+   - 在彈出視窗選擇有效期 `TimeInForce`（預設 `GTC`，亦可選 `DAY`），多帳戶環境可選填 IBKR 帳號代碼 `Account`（留空則省略該欄由 TWS 自動帶入預設帳號）。
+   - 點擊「**下載 TWS .csv**」取得 UTF-8 無 BOM、純逗號分隔的標準籃子檔案。
+3. **於本機 IBKR TWS 匯入並逐筆核對（不會自動送出）**：
+   - 登入本機 **Interactive Brokers Trader Workstation (TWS)**（建議於每日盤後全市場維護視窗 **20:00–21:00 ET** 操作）。
+   - 於選單開啟 **Trading Tools → BasketTrader**，點擊 **Browse** 載入剛剛下載的 `.csv`。
+   - **送單前人工核對清單**：
+     - 確認標的（`Symbol` + `Exchange=SMART` + `Currency=USD`）正確解析。
+     - 確認每筆可調整止損買單的 **5 個調整欄位**完整還原：`AdjOrderType=TRAIL LIMIT`、`TriggerPrice`（觸發價）、`AdjStopPrice`（最高買入價／止損價）、`AdjStopLmtPrice`（止損限價）、`AdjTrailingAmt` + `AdjustableTrailingUnit=%`。
+     - 確認正規交易時段旗標 `Rth=TRUE`，且原始虛設母單 `AuxPrice`/`StopPrice`（自動設為參考價與各買價最大值之 **+50%**、`LmtPrice` 再 **+1%**）遠高於現行市價且落在 TWS 預設 +100% 價格防呆上限內。
+   - 核對無誤後，由使用者本人於 TWS 介面手動點擊 **Transmit**（建議首次先於 Paper Trading 紙上帳戶或僅匯入不傳遞演練一次）。
+
+## 為何採用離線 CSV 匯出而非自動化 API 下單（安全邊界設計）
+
+本專案刻意不引入 `ib_async`、不連接 TWS Socket API，也不提供雲端自動真錢下單，原因如下：
+
+- **貼合真實操作節奏**：本策略屬於每日一次盤後維護的低頻掛單流程，無毫秒級延遲需求；透過離線 `.csv` 匯入 TWS BasketTrader 即可於數十秒內完成多檔、多層接刀買單批次建立。
+- **最小化攻擊面與零憑證風險**：系統不需開啟本機 TWS Socket 通訊埠（`7496/7497`）、不儲存或經手任何券商 API 金鑰／帳號憑證，即使 Web 服務公開部署於公有雲，也完全不存在「遭入侵後觸發真實資金下單」的風險。
+- **強制 Human-in-the-Loop 最終確認**：每一張進入市場的真實委託，都必須由使用者在本機 TWS 畫面肉眼檢視價位、股數與調整條件後親自按下 Transmit，將「決策試算」與「資金執行」明確切開。
+- **雲端與本機一致體驗**：無論是在公開展示的 Cloud Demo 模式或本機 Self-Hosted 模式，訪客與使用者皆可無縫體驗並驗證同一套 TWS `.csv` 匯出流程。
