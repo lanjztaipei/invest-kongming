@@ -1,7 +1,7 @@
 import { createContext } from "react";
-import type { AppMetaResponse, BrokerHealthResponse } from "../types/api";
+import type { AppMetaResponse } from "../types/api";
 
-export type NavTab = "calculator" | "holdings" | "orders";
+export type NavTab = "calculator" | "holdings";
 
 export type ToastTone = "success" | "error" | "warning" | "info";
 
@@ -16,11 +16,9 @@ export interface AppContextValue {
   activeTab: NavTab;
   setActiveTab: (tab: NavTab) => void;
   meta: AppMetaResponse | null;
-  brokerHealth: BrokerHealthResponse | null;
   symbols: string[];
   activeSymbol: string | null;
   setActiveSymbol: (symbol: string | null) => void;
-  pendingOrdersCount: number;
   sessionVersion: number;
   bootstrapLoading: boolean;
   bootstrapError: string | null;
@@ -30,7 +28,6 @@ export interface AppContextValue {
   dismissToast: (id: string) => void;
   refreshBootstrap: () => Promise<void>;
   refreshSymbols: (preferredSymbol?: string | null) => Promise<string[]>;
-  refreshOrderBadge: () => Promise<void>;
   handleDemoReset: () => Promise<boolean>;
 }
 

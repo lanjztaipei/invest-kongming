@@ -228,8 +228,8 @@ jobs:
           root_html="$(curl -fsS http://127.0.0.1:8080/)"
           printf '%s\n' "${root_html}" | grep -qi "<!doctype html>"
 
-          orders_html="$(curl -fsS http://127.0.0.1:8080/orders)"
-          printf '%s\n' "${orders_html}" | grep -qi "<!doctype html>"
+          holdings_html="$(curl -fsS http://127.0.0.1:8080/holdings)"
+          printf '%s\n' "${holdings_html}" | grep -qi "<!doctype html>"
 
           meta_body="$(curl -fsS http://127.0.0.1:8080/api/v1/meta)"
           echo "/api/v1/meta -> ${meta_body}"

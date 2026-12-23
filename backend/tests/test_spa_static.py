@@ -54,7 +54,7 @@ def test_spa_serves_index_routes_and_static_assets(
     assert index_resp.headers["cache-control"] == "no-cache"
 
     # SPA client-side routes fall back to index.html (including symbol with dot and slash-only path)
-    for route in ("/holdings", "/orders", "/holdings/BRK.B", "/calculator/draft", "///"):
+    for route in ("/holdings", "/holdings/BRK.B", "/calculator/draft", "///"):
         resp = client.get(route)
         assert resp.status_code == 200, f"Expected 200 for SPA route {route}"
         assert "Invest Kongming SPA" in resp.text
@@ -181,7 +181,7 @@ def test_spa_without_assets_subdirectory_still_returns_404_for_assets(
     client = make_client(static_dir=static_dir)
 
     assert client.get("/").status_code == 200
-    assert client.get("/orders").status_code == 200
+    assert client.get("/holdings").status_code == 200
 
     missing_asset = client.get("/assets/missing.js")
     assert missing_asset.status_code == 404

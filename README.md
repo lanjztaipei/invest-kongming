@@ -28,19 +28,18 @@ deploy/
 Dockerfile               # Multi-stage 單容器映像（Node 22 編譯前端 + Python 3.12 執行 FastAPI）
 .dockerignore            # Docker build context 排除清單
 backend/
-├── alembic/             # Alembic 資料庫版本化遷移（0001～0004，純接刀百分比策略與獨立買單模型）
+├── alembic/             # Alembic 資料庫版本化遷移（0001～0005，純接刀百分比策略與無券商精簡模型）
 ├── app/
 │   ├── core/            # 純函式策略核心（Decimal prec=40、XNYS 日曆、Wilder ATR 參考、買入手續費、複利對數網格與 TWS BasketTrader CSV 匯出）
 │   ├── db/              # SQLAlchemy 2.0 Typed ORM（PostgreSQL NUMERIC）與連線池
 │   ├── providers/       # 行情介面、yfinance 抓取器與 Demo 歷史 OHLC 降級快照（選用唯讀參考）
 │   ├── storage/         # PostgreSQL 持股管理、全域 ATR 快取與 Demo Session 隔離／TTL 清理
-│   ├── brokers/         # 全 async BrokerAdapter Protocol 與 MockBrokerAdapter（獨立買單、預估／實填手續費與冪等送單）
 │   ├── schemas/         # FastAPI Pydantic 請求/回應模型（Decimal 一律字串輸出）
-│   ├── routers/         # /api/v1/meta、/demo/reset、/market、/calculator、/holdings、/orders
+│   ├── routers/         # /api/v1/meta、/demo/reset、/market、/calculator（含 TWS CSV 匯出）、/holdings
 │   ├── config.py        # pydantic-settings 環境設定（ENV、APP_MODE、DATABASE_URL、STATIC_DIR 等）
 │   ├── dependencies.py  # FastAPI Request-scoped 依賴注入（session_id 隔離）
 │   └── main.py          # FastAPI 應用工廠、lifespan、CORS、靜態 SPA 託管與統一錯誤處理
-├── tests/               # pytest 測試（PostgreSQL 實測 + 行情全 mock，涵蓋策略公式、買入手續費、API 守衛與 SPA 託管）
+├── tests/               # pytest 測試（PostgreSQL 實測 + 行情全 mock，涵蓋策略公式、買入手續費、TWS CSV 匯出、API 守衛與 SPA 託管）
 ├── entrypoint.sh        # 容器啟動腳本（alembic upgrade head + exec uvicorn PID 1）
 ├── .python-version      # 鎖定 Python 版本（3.12）
 ├── pyproject.toml       # 專案依賴、dev 依賴與 pytest 設定（單一真相來源）
@@ -48,11 +47,11 @@ backend/
 frontend/
 ├── src/
 │   ├── api/             # 同源 API Client 與各端點封裝（統一錯誤解析與 credentials: same-origin）
-│   ├── components/      # 導覽列、百分比策略參數表單、Recharts 接刀階梯視覺化、持股、獨立買單審查與 TWS CSV 匯出視窗元件
-│   ├── context/         # AppContext（模式徽章、Demo Session 重置、標的與待審徽章狀態）
-│   ├── pages/           # 三大核心畫面：CalculatorPage、HoldingsPage、OrdersPage
+│   ├── components/      # 導覽列、百分比策略參數表單、Recharts 接刀階梯視覺化、持股與 TWS CSV 匯出視窗元件
+│   ├── context/         # AppContext（模式徽章、Demo Session 重置與標的狀態）
+│   ├── pages/           # 兩大核心畫面：CalculatorPage（策略試算與 TWS 匯出）、HoldingsPage（持股管理）
 │   ├── types/           # 嚴格對齊 docs/backend-spec.md 之 snake_case API 型別契約
-│   └── utils/           # Decimal 格式化、買入手續費估算、ATR 一鍵建議值轉換與獨立買單映射純函式
+│   └── utils/           # Decimal 格式化、買入手續費估算、ATR 一鍵建議值轉換與 TWS 匯出映射純函式
 ├── vite.config.ts       # Vite 設定與 /api、/health 同源開發代理（轉發至 127.0.0.1:8000）
 ├── tsconfig.json        # TypeScript strict mode 設定
 └── package.json         # React 19 + Vite + Tailwind CSS + Recharts + Vitest 依賴與指令
@@ -192,10 +191,11 @@ docker run -d --name invest-kongming-local `
 
 | Method | Path | 說明 |
 | --- | --- | --- |
-| `GET` | `/api/v1/meta` | 取得目前執行模式（`demo \| self_hosted`）與券商狀態 |
-| `POST` | `/api/v1/demo/reset` | `demo` 模式專用：一鍵重置當前訪客範例持股與訂單 |
+| `GET` | `/api/v1/meta` | 取得目前執行模式（`demo \| self_hosted`）與 Demo 重置開關 |
+| `POST` | `/api/v1/demo/reset` | `demo` 模式專用：一鍵重置當前訪客範例持股 |
 | `GET` | `/api/v1/market/{symbol}?cache_only=false` | 取得最新已收盤交易日收盤價與選用參考 `ATR14%` / `ATR50%`（`cache_only=true` 僅查共享快取，未命中回傳 `null`） |
 | `POST` | `/api/v1/calculator/compute` | 無狀態試算直接百分比策略、買入手續費、儀表板、既有持股與未來分批接刀買單表 |
+| `POST` | `/api/v1/calculator/export-tws-csv` | 無狀態離線產出 IBKR TWS BasketTrader 可調整止損追蹤買單 `.csv` |
 | `GET` | `/api/v1/holdings` | 列出當前 Session 所有已儲存的股票代號 |
 | `GET` | `/api/v1/holdings/{symbol}` | 取得單一代號的直接百分比策略參數、買入費率設定與持股明細 |
 | `PUT` | `/api/v1/holdings/{symbol}` | 建立或更新直接百分比策略參數與買入費率（無持股時依 `initial_base_shares` 自動建立含預估 `buy_fee` 底倉） |
@@ -203,26 +203,13 @@ docker run -d --name invest-kongming-local `
 | `POST` | `/api/v1/holdings/{symbol}/lots` | 新增單筆持股（含 `buy_fee`，重複 `base` 回 `409 BASE_LOT_EXISTS`） |
 | `PUT` | `/api/v1/holdings/{symbol}/lots/{lot_id}` | 修改單筆持股（含 `buy_fee`） |
 | `DELETE` | `/api/v1/holdings/{symbol}/lots/{lot_id}` | 刪除單筆持股 |
-| `GET` | `/api/v1/orders/broker/health` | 查詢券商適配器健康與模式狀態 |
-| `POST` | `/api/v1/orders/preview` | 預檢獨立買單清單、預估金額與預估買入手續費（不寫庫） |
-| `POST` | `/api/v1/orders/queue` | 建立待審獨立買單佇列（固定正規交易時段 `Rth=TRUE`） |
-| `POST` | `/api/v1/orders/review` | 將 `draft` 訂單移入 `pending_review` 待審清單 |
-| `POST` | `/api/v1/orders/submit` | 人工確認送單（含 `idempotency_key` 防重複送單） |
-| `GET` | `/api/v1/orders` | 查詢當前 Session 訂單列表（可篩選 `symbol`、`status`） |
-| `GET` | `/api/v1/orders/{order_id}` | 查詢單筆訂單明細、手續費與審計時間戳 |
-| `POST` | `/api/v1/orders/{order_id}/cancel` | 撤銷訂單 |
-| `POST` | `/api/v1/orders/{order_id}/reject` | 人工退回或拒單 |
-| `POST` | `/api/v1/orders/{order_id}/simulate-fill` | `demo` 模式專用：模擬訂單成交（支援覆寫 `actual_fee`） |
-| `POST` | `/api/v1/orders/{order_id}/simulate-cancel` | `demo` 模式專用：模擬已送出訂單撤單 |
-| `POST` | `/api/v1/orders/export-tws-csv` | 產出 IBKR TWS BasketTrader 可調整止損追蹤買單 `.csv`（支援試算草稿或佇列 `order_ids`） |
 
 ## IBKR TWS BasketTrader 匯入操作指引
 
-本系統的策略試算頁（`CalculatorPage`）與人工審查訂單佇列（`OrdersPage`）皆提供一鍵匯出 **IBKR TWS BasketTrader `.csv`** 功能（預設檔名 `kongming-basket-{SYMBOL}-{YYYYMMDD}.csv` 或多標的 `MULTI`）：
+本系統的策略試算頁（`CalculatorPage`）提供一鍵匯出 **IBKR TWS BasketTrader `.csv`** 功能（預設檔名 `kongming-basket-{SYMBOL}-{YYYYMMDD}.csv` 或多標的 `MULTI`）：
 
 1. **挑選欲掛出的接刀買單**：
-   - **路線 A（直接由試算匯出）**：在策略試算頁完成參數設定後，勾選欲掛出的底倉或未來接刀買單，點擊底部工具列「**匯出 TWS .csv**」。
-   - **路線 B（由待審佇列匯出）**：先將候選買單送入「訂單審查」頁逐筆確認，勾選欲匯出的待審買單後點擊「**匯出 TWS .csv (N)**」。
+   - 在策略試算頁完成參數設定後，勾選欲掛出的初始底倉或未來接刀買單，點擊工具列「**匯出 TWS .csv**」。
 2. **設定匯出選項並下載**：
    - 在彈出視窗選擇有效期 `TimeInForce`（預設 `GTC`，亦可選 `DAY`），多帳戶環境可選填 IBKR 帳號代碼 `Account`（留空則省略該欄由 TWS 自動帶入預設帳號）。
    - 點擊「**下載 TWS .csv**」取得 UTF-8 無 BOM、純逗號分隔的標準籃子檔案。

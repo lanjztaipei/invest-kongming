@@ -24,7 +24,6 @@ def get_app_meta(
 ) -> AppMetaResponse:
     return AppMetaResponse(
         app_mode=settings.app_mode,
-        broker="mock",
         demo_reset_enabled=settings.app_mode == "demo",
     )
 

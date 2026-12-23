@@ -7,8 +7,6 @@ from typing import cast
 from fastapi import Depends, Request, Response
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.brokers.base import BrokerAdapter
-from app.brokers.mock_broker import MockBrokerAdapter
 from app.config import Settings
 from app.core.rate_limit import SlidingWindowRateLimiter, get_client_ip
 from app.providers.base import Clock, MarketDataService
@@ -109,20 +107,4 @@ def get_holdings_repo(
         clock=clock,
         max_symbols=settings.demo_max_symbols_per_session if is_demo else None,
         max_lots_per_symbol=settings.demo_max_lots_per_symbol if is_demo else None,
-    )
-
-
-def get_broker_adapter(
-    request: Request,
-    session_id: str = Depends(get_session_id),
-) -> BrokerAdapter:
-    session_factory = cast(sessionmaker[Session], request.app.state.db_session_factory)
-    clock = cast(Clock, request.app.state.clock)
-    settings = get_settings(request)
-    is_demo = settings.app_mode == "demo"
-    return MockBrokerAdapter(
-        session_factory,
-        session_id=session_id,
-        clock=clock,
-        max_orders=settings.demo_max_orders_per_session if is_demo else None,
     )

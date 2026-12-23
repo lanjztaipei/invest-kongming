@@ -1,7 +1,7 @@
 [project]
 name = "invest-kongming-backend"
 version = "0.1.0"
-description = "Invest Kongming（孔明）每日開盤前交易掛單決策支援系統後端（波動率自適應網格 VAG Grid）"
+description = "Invest Kongming（孔明）每日盤後交易掛單決策支援系統後端（純買入分批接刀百分比網格）"
 requires-python = ">=3.12"
 dependencies = [
     "alembic>=1.14.0",

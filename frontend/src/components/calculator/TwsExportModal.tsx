@@ -1,30 +1,31 @@
-import { Download, FileSpreadsheet, Loader2, ShieldCheck, X } from "lucide-react";
+import {
+  Download,
+  FileSpreadsheet,
+  Loader2,
+  ShieldCheck,
+  X,
+} from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { exportTwsBasketCsv, getErrorMessage } from "../../api";
 import type {
   DecimalString,
-  OrderDraftRequest,
   TimeInForce,
+  TwsExportOrder,
 } from "../../types/api";
 import { triggerCsvDownload } from "../../utils/download";
 
 export interface TwsExportModalProps {
   open: boolean;
-  /** Either direct drafts (from Calculator) or persisted order IDs (from Order Queue) */
-  drafts?: OrderDraftRequest[];
-  orderIds?: string[];
+  orders: TwsExportOrder[];
   referencePrice?: DecimalString | null;
-  orderCount: number;
   onExported: (filename: string, rowCount: number) => void;
   onClose: () => void;
 }
 
 export function TwsExportModal({
   open,
-  drafts,
-  orderIds,
+  orders,
   referencePrice,
-  orderCount,
   onExported,
   onClose,
 }: TwsExportModalProps) {
@@ -50,7 +51,7 @@ export function TwsExportModal({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, exporting, onClose]);
 
-  if (!open || orderCount === 0) {
+  if (!open || orders.length === 0) {
     return null;
   }
 
@@ -61,8 +62,7 @@ export function TwsExportModal({
     try {
       const cleanedAccount = account.trim().toUpperCase();
       const res = await exportTwsBasketCsv({
-        ...(drafts && drafts.length > 0 ? { orders: drafts } : {}),
-        ...(orderIds && orderIds.length > 0 ? { order_ids: orderIds } : {}),
+        orders,
         reference_price: referencePrice || null,
         time_in_force: timeInForce,
         account: cleanedAccount || null,
@@ -104,7 +104,7 @@ export function TwsExportModal({
                 匯出 IBKR TWS BasketTrader (.csv)
               </h2>
               <p className="mt-0.5 text-xs text-slate-500">
-                即將匯出 {orderCount} 筆獨立買單（UTF-8 無 BOM · 正規時段 Rth=TRUE）
+                即將匯出 {orders.length} 筆獨立買單（UTF-8 無 BOM · 正規時段 Rth=TRUE）
               </p>
             </div>
           </div>
@@ -119,7 +119,10 @@ export function TwsExportModal({
           </button>
         </div>
 
-        <form onSubmit={(e) => void handleDownload(e)} className="space-y-4 px-6 py-5">
+        <form
+          onSubmit={(e) => void handleDownload(e)}
+          className="space-y-4 px-6 py-5"
+        >
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label
@@ -171,10 +174,15 @@ export function TwsExportModal({
             </div>
             <ul className="mt-1.5 list-disc space-y-1 pl-5 text-[11px] text-emerald-900">
               <li>
-                可調整止損追蹤買單（<code className="font-mono">STP LMT → TRAIL LIMIT</code>）已自動設定 +50% 虛設母單止損價（落於 TWS 預設 +100% 防呆上限內），避免觸發前誤成交。
+                可調整止損追蹤買單（
+                <code className="font-mono">STP LMT → TRAIL LIMIT</code>
+                ）已自動設定 +50% 虛設母單止損價（落於 TWS 預設 +100%
+                防呆上限內），避免觸發前誤成交。
               </li>
               <li>
-                匯入 TWS BasketTrader 後請<strong>逐筆肉眼核對</strong>標的、股數、觸發價、止損價、限價與追蹤百分比，確認無誤再手動點擊傳遞（Transmit）。
+                匯入 TWS BasketTrader 後請
+                <strong>逐筆肉眼核對</strong>
+                標的、股數、觸發價、止損價、限價與追蹤百分比，確認無誤再手動點擊傳遞（Transmit）。
               </li>
             </ul>
           </div>

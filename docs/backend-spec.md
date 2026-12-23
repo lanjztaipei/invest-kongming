@@ -21,15 +21,15 @@
   - `422`：`VALIDATION_ERROR`
   - `404`：`NOT_FOUND`
   - `403`：`FORBIDDEN` / `DEMO_MODE_ONLY` / `DEMO_QUOTA_EXCEEDED`
-  - `409`：`BASE_LOT_EXISTS` / `INVALID_ORDER_STATE` / `IDEMPOTENCY_CONFLICT`
+  - `409`：`BASE_LOT_EXISTS`
   - `429`：`RATE_LIMITED`
   - `503`：`MARKET_DATA_UNAVAILABLE`（上游行情抓取失敗且無降級快照可用時）
 - **策略警示格式**：`warnings: [{"code": "...", "message": "..."}]`（繁體中文）；同時命中多項時全數回傳，固定順序為 `NO_POSITION`、`BUDGET_EXHAUSTED`、`GRID_FULL`（任一命中時 `future_grid = []`）。
 - **持久化、雙執行模式與環境設定**：
   - 使用 `pydantic-settings`（`BaseSettings`）自動載入環境變數與 `.env`（系統環境變數優先，專案根目錄附 `.env.example` 範本）；支援 `ENV`（`dev | prod`，預設 `dev`）、`APP_MODE`（`self_hosted | demo`，預設 `self_hosted`）、`LOG_LEVEL`（預設 `INFO`）、`DATABASE_URL`（PostgreSQL 連線字串，支援 `postgresql://`、`postgres://`、`postgresql+psycopg://` 與 Cloud SQL Unix Socket）、連線池參數（`DB_POOL_SIZE`、`DB_MAX_OVERFLOW`、`DB_POOL_TIMEOUT`、`DB_ECHO`）、Demo Session 與容量護欄參數、限流參數、`STATIC_DIR` 與 `CORS_ORIGINS`（`ENV=prod` 預設空清單不開跨站），並相容 `KONGMING_*` 前綴別名。
-  - **純 PostgreSQL + SQLAlchemy 2.0 + Alembic**：標的策略設定與費率（`holdings`）、已成交持股明細與買入手續費（`holding_lots`）、全域參考行情快取（`atr_cache`）、Demo 訪客工作階段（`demo_sessions`）、人工審查獨立買單佇列（`orders`）與送單冪等鍵（`order_submissions`）皆以 SQLAlchemy 2.0 Typed ORM 搭配 PostgreSQL 原生 `NUMERIC` 儲存（零 `FLOAT`），結構演進一律由 `backend/alembic/` 版本化管理（`0001`～`0004`，`alembic upgrade head`）。
+  - **純 PostgreSQL + SQLAlchemy 2.0 + Alembic**：標的策略設定與費率（`holdings`）、已成交持股明細與買入手續費（`holding_lots`）、全域參考行情快取（`atr_cache`）與 Demo 訪客工作階段（`demo_sessions`）皆以 SQLAlchemy 2.0 Typed ORM 搭配 PostgreSQL 原生 `NUMERIC` 儲存（零 `FLOAT`），結構演進一律由 `backend/alembic/` 版本化管理（`0001`～`0005`，`alembic upgrade head`）。
   - **Session 資料隔離與免登入 Demo**：`self_hosted` 模式固定使用 `session_id = "default"`；`demo` 模式透過同源 `HttpOnly Cookie`（`SameSite=Lax`、`prod` 啟用 `Secure`）為每位訪客建立獨立隔離空間（含 TTL 過期自動清理），首次造訪、Cookie 過期或資料庫查無時皆透明自動建立並預載 5 檔美股／ETF 範例持股（`AAPL`、`GOOGL`、`MSFT`、`NVDA`、`GLDM`，含直接百分比參數、預設券商費率與買入手續費），絕不回 `404`。
-  - 應用啟動元件初始化（日誌層級、Windows 非 ASCII `CURL_CA_BUNDLE` 檢查、SQLAlchemy 連線池、`MarketDataProvider`、`SqlAlchemyDemoSessionManager` 與時鐘注入）與優雅關閉（`engine.dispose()`）統一透過 FastAPI `lifespan` 管理；`HoldingsRepository` 與 `BrokerAdapter` 皆為 Request-scoped `Depends` 依賴注入，不讓 ORM Model 或 SQL 洩漏至 Router 層。
+  - 應用啟動元件初始化（日誌層級、Windows 非 ASCII `CURL_CA_BUNDLE` 檢查、SQLAlchemy 連線池、`MarketDataProvider`、`SqlAlchemyDemoSessionManager` 與時鐘注入）與優雅關閉（`engine.dispose()`）統一透過 FastAPI `lifespan` 管理；`HoldingsRepository` 為 Request-scoped `Depends` 依賴注入，不讓 ORM Model 或 SQL 洩漏至 Router 層。
 
 ---
 
@@ -130,28 +130,17 @@
 
 ---
 
-## 4. 獨立買單人工審查佇列（`BrokerAdapter` + `MockBrokerAdapter`）
+## 4. IBKR TWS BasketTrader `.csv` 離線匯出（`backend/app/core/tws_basket_csv.py`）
 
-- **純獨立買單、統一正規交易時段（`Rth=TRUE`）**：
-  - 委託方向僅支援 `BUY`；單別僅支援 `LMT`（`initial_base`）與 `STP_LMT`（`future_grid_buy`，保留 `trigger_price`、`stop_price`、`limit_price`、`trail_pct` 對應 Phase 4.2 IBKR TWS 可調整止損追蹤買單匯出）。
-  - 移除父子單關聯（`order_group_id`、`parent_order_id`、`source_lot_id`）與 `outside_rth` 選項。
-- **手續費估算與實填**：`preview_orders` 與 `queue_orders` 若未顯式傳入 `estimated_fee`，自動依標的儲存費率以 `reference_price` 估算；`simulate_fill` 支援覆寫 `actual_fee`。
-- **Human-in-the-Loop 狀態機與冪等防重送**：
-  - 狀態轉換：`draft` → `pending_review` → `submitted` → `filled` / `cancelled` / `rejected`（`draft` 與 `pending_review` 亦可直接 `cancel` 或 `reject`）；非法轉換回 `409 INVALID_ORDER_STATE`。
-  - 送單須附 `idempotency_key`，透過 `order_submissions` 複合主鍵 `(session_id, idempotency_key)` 確保原子防重複送單；相同訂單集合重送回傳 `idempotent_replay = true`，不同組合誤用回 `409 IDEMPOTENCY_CONFLICT`。
-  - `simulate-fill` 與 `simulate-cancel` 僅限 `demo` 模式啟用。
-
-### 4.1 IBKR TWS BasketTrader `.csv` 離線匯出（`backend/app/core/tws_basket_csv.py`）
-
-- **端點與輸入來源（`POST /api/v1/orders/export-tws-csv`）**：
-  - 接受二選一輸入（互斥且不得同時為空）：無狀態候選買單陣列 `orders`（可直接由前端試算頁匯出，無須寫入資料庫）或當前 Session 已儲存之待審訂單清單 `order_ids`（跨 Session 查無一律回 `404 NOT_FOUND`）。
-  - 選填參數：`time_in_force`（`GTC | DAY`，預設 `GTC`）、`account`（IBKR 帳號代碼，符合 `^[A-Za-z0-9._-]{1,32}$`；未填或空白時省略 `Account` 欄位）、`reference_price`（參考市價，供計算虛設母單安全價位；省略時自動取該筆訂單相關價位最大值）。
+- **端點與無狀態輸入（`POST /api/v1/calculator/export-tws-csv`）**：
+  - 接受無狀態獨立買單陣列 `orders`（`min_length=1`，直接由前端試算頁勾選匯出，無須寫入資料庫或經過模擬券商佇列）；單別支援 `LMT`（底倉限價買單）與 `STP_LMT`（未來接刀可調整止損追蹤買單），統一正規交易時段（`Rth=TRUE`）。
+  - 選填參數：`time_in_force`（`GTC | DAY`，預設 `GTC`）、`account`（IBKR 帳號代碼，符合 `^[A-Z0-9]{1,24}$`；未填或空白時省略 `Account` 欄位）、`reference_price`（參考市價，供計算虛設母單安全價位；省略時自動取該筆訂單相關價位最大值）。
 - **固定欄位與順序（18 欄，指定 `account` 時附加第 19 欄 `Account`）**：
   `Action,Quantity,Symbol,SecType,Exchange,Currency,TimeInForce,OrderType,LmtPrice,AuxPrice,StopPrice,AdjOrderType,AdjStopPrice,AdjStopLmtPrice,TriggerPrice,AdjTrailingAmt,AdjustableTrailingUnit,Rth[,Account]`
 - **單別轉譯與虛設母單價位規則**：
-  - `LMT`（底倉限價單，`initial_base`）：`OrderType=LMT`、`LmtPrice=<limit_price>`，其餘止損／調整欄位留空，`Rth=TRUE`。
+  - `LMT`（底倉限價單）：`OrderType=LMT`、`LmtPrice=<limit_price>`，其餘止損／調整欄位留空，`Rth=TRUE`。
   - 純 `STP LMT`（`trail_pct` 為空或 `0`）：`OrderType=STP LMT`、`LmtPrice=<limit_price>`、`AuxPrice=<stop_price>`、`StopPrice=<stop_price>`，調整欄位留空，`Rth=TRUE`。
-  - **可調整止損追蹤買單（`future_grid_buy`，`order_type=STP_LMT` 且 `trail_pct > 0`）**：
+  - **可調整止損追蹤買單（`order_type=STP_LMT` 且 `trail_pct > 0`）**：
     - `OrderType=STP LMT`、`AdjOrderType=TRAIL LIMIT`、`AdjStopPrice=<stop_price>`（對齊 `buy_max_price`）、`AdjStopLmtPrice=<limit_price>`（對齊 `buy_stop_limit_price`）、`TriggerPrice=<trigger_price>`（對齊 `buy_trigger_price`）、`AdjTrailingAmt=<trail_pct × 100>`（百分比數值，例如 `0.0075` 輸出為 `0.75`）、`AdjustableTrailingUnit=%`、`Rth=TRUE`。
     - **動態虛設母單價位**：取 `base_price = max(reference_price, trigger_price, stop_price, limit_price)`，設定 `dummy_stop = round_price(base_price × 1.50)`（`AuxPrice` 與 `StopPrice`）、`dummy_limit = round_price(dummy_stop × 1.01)`（`LmtPrice`，若捨入後未大於 `dummy_stop` 則補 `+0.01`）；確保未觸發前遠高於現行市價不誤成交，同時落在 TWS 預設 +100% 價格防呆上限內。
 - **格式與安全防護**：
@@ -166,10 +155,11 @@
 | Method | Path | 說明 |
 | --- | --- | --- |
 | `GET` | `/health` | 健康檢查，回傳 `{"status": "ok"}` |
-| `GET` | `/api/v1/meta` | 回傳執行模式 `app_mode`（`demo \| self_hosted`）、`broker` 與 `demo_reset_enabled` |
-| `POST` | `/api/v1/demo/reset` | `demo` 模式專用：清空當前訪客持股與訂單並重建 5 檔範例資料 |
+| `GET` | `/api/v1/meta` | 回傳執行模式 `app_mode`（`demo \| self_hosted`）與 `demo_reset_enabled` |
+| `POST` | `/api/v1/demo/reset` | `demo` 模式專用：清空當前訪客持股並重建 5 檔範例資料 |
 | `GET` | `/api/v1/market/{symbol}?cache_only=false` | 取得最新已收盤交易日收盤價與參考 `atr_14_pct`、`atr_50_pct`（`cache_only=true` 僅查全域快取，未命中回 `null`；`demo` 模式支援快照降級） |
 | `POST` | `/api/v1/calculator/compute` | 無狀態試算（不寫庫），回傳 `fee_schedule`、`params_summary`、`dashboard`、`holdings`、`future_grid` |
+| `POST` | `/api/v1/calculator/export-tws-csv` | 無狀態離線產出 IBKR TWS BasketTrader `.csv` |
 | `GET` | `/api/v1/holdings` | 列出當前 Session 所有已儲存股票代號（依字母排序） |
 | `GET` | `/api/v1/holdings/{symbol}` | 取得單一代號的直接百分比策略參數、買入費率設定與持股明細 |
 | `PUT` | `/api/v1/holdings/{symbol}` | 建立或更新直接百分比策略參數與買入費率（無任何 lot 時依 `initial_base_shares` 自動建立含預估 `buy_fee` 之 `base` lot） |
@@ -177,18 +167,6 @@
 | `POST` | `/api/v1/holdings/{symbol}/lots` | 新增單筆持股（含選填 `buy_fee`，已有 `base` lot 再新增回 `409 BASE_LOT_EXISTS`） |
 | `PUT` | `/api/v1/holdings/{symbol}/lots/{lot_id}` | 修改單筆持股（含 `buy_fee`，改為 `base` 且已有其他 `base` lot 回 `409 BASE_LOT_EXISTS`） |
 | `DELETE` | `/api/v1/holdings/{symbol}/lots/{lot_id}` | 刪除單筆持股 |
-| `GET` | `/api/v1/orders/broker/health` | 查詢當前 `BrokerAdapter` 狀態 |
-| `POST` | `/api/v1/orders/preview` | 預檢候選獨立買單清單、預估金額與預估買入手續費（不寫庫） |
-| `POST` | `/api/v1/orders/queue` | 建立待審獨立買單佇列（`draft` 或 `pending_review`） |
-| `POST` | `/api/v1/orders/review` | 將 `draft` 訂單移入 `pending_review` 待審清單 |
-| `POST` | `/api/v1/orders/submit` | 人工確認送單（帶 `idempotency_key` 防重送，`pending_review` → `submitted`） |
-| `GET` | `/api/v1/orders` | 查詢當前 Session 訂單列表（支援 `symbol`、`status` 篩選） |
-| `GET` | `/api/v1/orders/{order_id}` | 查詢單筆訂單明細、手續費與稽核時間戳 |
-| `POST` | `/api/v1/orders/{order_id}/cancel` | 撤銷訂單（`draft` / `pending_review` / `submitted` → `cancelled`） |
-| `POST` | `/api/v1/orders/{order_id}/reject` | 人工退回或拒單並記錄 `rejection_reason` |
-| `POST` | `/api/v1/orders/{order_id}/simulate-fill` | `demo` 模式專用：模擬已送出買單成交（支援選填 `actual_fee`） |
-| `POST` | `/api/v1/orders/{order_id}/simulate-cancel` | `demo` 模式專用：模擬已送出買單撤單 |
-| `POST` | `/api/v1/orders/export-tws-csv` | 離線產出 IBKR TWS BasketTrader `.csv`（支援無狀態 `orders` 草稿或當前 Session `order_ids`） |
 
 ---
 
@@ -221,4 +199,7 @@
     3. **聚焦純粹接刀買入**：保留買入手續費方案（`fee_preset`、`buy_fee`、`estimated_buy_fee`、`effective_budget = budget − open_buy_fees`）與持股 Lots CRUD；移除父子單關聯（`order_group_id`、`parent_order_id`、`reverse_buy`、`reverse_sell`）、停利試算、`realized_profit` / `realized_fees` / `base_profit_pool`、費損警示、`settlement_records` 資料表與 `/settlements` / `/settle` 路由；訂單模型精簡為純 `BUY` 獨立委託（`LMT` / `STP_LMT`、`initial_base` / `future_grid_buy`）。
 - **2026-12-23（Milestone 4 — Phase 4.2）改採純離線 IBKR TWS BasketTrader `.csv` 匯出取代 Socket API 下單**：
   - **背景**：每日盤後一次的掛單頻率無需常駐連通本機 TWS Socket API；直接由系統產出標準 TWS BasketTrader `.csv` 並由使用者手動匯入與傳遞，可徹底消除 `ib_async` 依賴、本機 Socket 暴露與憑證管理風險，且雲端 Demo 與自架版共用同一套流程。
-  - **決定**：新增純函式模組 `backend/app/core/tws_basket_csv.py` 與端點 `POST /api/v1/orders/export-tws-csv`，支援無狀態試算草稿與 Session 隔離佇列 `order_ids` 兩種匯出路徑；可調整止損追蹤買單自動以 `+50% / +1%` 規則計算虛設母單 `STP LMT` 價位（安全低於 TWS +100% 價格上限）並完整填入 5 個調整欄位與 `Rth=TRUE`，強制 UTF-8 無 BOM、無科學記號與 CSV Formula Injection 防護。
+  - **決定**：新增純函式模組 `backend/app/core/tws_basket_csv.py`；可調整止損追蹤買單自動以 `+50% / +1%` 規則計算虛設母單 `STP LMT` 價位（安全低於 TWS +100% 價格上限）並完整填入 5 個調整欄位與 `Rth=TRUE`，強制 UTF-8 無 BOM、無科學記號與 CSV Formula Injection 防護。
+- **2026-12-23（Milestone 4 — Phase 4.3）徹底移除模擬券商（`MockBrokerAdapter`）與下單審查佇列，聚焦 2 頁精簡流程**：
+  - **背景**：既然系統已確立採純離線 TWS `.csv` 匯出且不連接券商 API，早期為 `ib_async` 預留的 `BrokerAdapter` / `MockBrokerAdapter`、冪等鍵防重送、6 狀態機、模擬成交／撤單與「下單審查佇列」頁面成為與實際操作脫節的冗餘架構；同時一併清理 `stage_only`、`SELL`、`VAG Grid`、舊專案前綴 `zf-` 與「開盤前」等歷史殘留。
+  - **決定**：刪除 `backend/app/brokers/`、`/api/v1/orders/*`、前端 `OrdersPage` 與相關元件；透過 Alembic `0005_drop_orders_tables` 刪除 `orders` 與 `order_submissions` 資料表；將無狀態 `.csv` 匯出收斂至 `POST /api/v1/calculator/export-tws-csv`，前端精簡為「策略試算（直接勾選匯出 TWS `.csv`）」與「持股管理」兩頁。

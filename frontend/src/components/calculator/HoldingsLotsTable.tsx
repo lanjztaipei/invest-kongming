@@ -8,7 +8,7 @@ import {
 } from "../../utils/format";
 import { getHoldingCandidateKey } from "../../utils/orderMapper";
 
-export interface HoldingsOrdersTableProps {
+export interface HoldingsLotsTableProps {
   holdings: ComputedLot[];
   mode: StrategyMode;
   selectedKeys?: ReadonlySet<string>;
@@ -16,13 +16,13 @@ export interface HoldingsOrdersTableProps {
   onToggleKeys?: (keys: string[], checked: boolean) => void;
 }
 
-export function HoldingsOrdersTable({
+export function HoldingsLotsTable({
   holdings,
   mode,
   selectedKeys,
   onToggleKey,
   onToggleKeys,
-}: HoldingsOrdersTableProps) {
+}: HoldingsLotsTableProps) {
   const selectableKeys = holdings
     .map((lot) => getHoldingCandidateKey(lot, mode))
     .filter((key): key is string => key !== null);
@@ -48,7 +48,7 @@ export function HoldingsOrdersTable({
           </h3>
           <p className="mt-0.5 text-xs text-slate-500">
             {mode === "new"
-              ? "新建倉模式可勾選初始底倉限價買單（LMT），與下方分批接刀買單一併加入審查佇列"
+              ? "新建倉模式可勾選初始底倉限價買單（LMT），與下方分批接刀買單一併匯出 TWS Basket .csv"
               : "已成交之底倉與網格部位用於追蹤已用層數與剩餘可用預算（純接刀買入規劃，不自動掛停利單）"}
           </p>
         </div>
@@ -92,7 +92,8 @@ export function HoldingsOrdersTable({
                 const isBase = lot.type === "base";
                 const candidateKey = getHoldingCandidateKey(lot, mode);
                 const isSelected =
-                  candidateKey !== null && (selectedKeys?.has(candidateKey) ?? false);
+                  candidateKey !== null &&
+                  (selectedKeys?.has(candidateKey) ?? false);
 
                 return (
                   <tr

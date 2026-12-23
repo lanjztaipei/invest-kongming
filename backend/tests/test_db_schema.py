@@ -15,8 +15,6 @@ from app.db import (
     DemoSessionModel,
     HoldingLotModel,
     HoldingModel,
-    OrderModel,
-    OrderSubmissionModel,
 )
 from app.storage.atr_cache_store import AtrCacheEntry, SqlAlchemyAtrCacheStore
 from app.storage.holdings_store import SqlAlchemyHoldingsStore
@@ -77,31 +75,6 @@ def test_postgres_schema_decimal_precision_and_constraints(db_session_factory) -
                 close=Decimal("225.50"),
                 atr_14_pct=Decimal("0.023456"),
                 atr_50_pct=Decimal("0.019876"),
-            )
-        )
-        db.add(
-            OrderModel(
-                id="00000000-0000-0000-0000-000000000301",
-                session_id=test_session_id,
-                symbol="AAPL",
-                side="BUY",
-                order_type="STP_LMT",
-                source_kind="future_grid_buy",
-                grid_level=1,
-                shares=5,
-                trigger_price=Decimal("220.15"),
-                stop_price=Decimal("220.67"),
-                limit_price=Decimal("221.19"),
-                trail_pct=Decimal("0.002300"),
-                estimated_notional=Decimal("1100.75"),
-                status="pending_review",
-                idempotency_key="batch-key-1",
-            )
-        )
-        db.add(
-            OrderSubmissionModel(
-                session_id=test_session_id,
-                idempotency_key="batch-key-1",
             )
         )
         db.commit()

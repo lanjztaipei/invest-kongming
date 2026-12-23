@@ -8,11 +8,11 @@ import {
   getErrorMessage,
   upsertHolding,
 } from "../api";
+import { ExportSelectionBar } from "../components/calculator/ExportSelectionBar";
 import { FutureGridTable } from "../components/calculator/FutureGridTable";
 import { GridLadderChart } from "../components/calculator/GridLadderChart";
-import { HoldingsOrdersTable } from "../components/calculator/HoldingsOrdersTable";
+import { HoldingsLotsTable } from "../components/calculator/HoldingsLotsTable";
 import { KpiSummaryCards } from "../components/calculator/KpiSummaryCards";
-import { QueueSelectionBar } from "../components/calculator/QueueSelectionBar";
 import { StrategyParamsForm } from "../components/calculator/StrategyParamsForm";
 import { SymbolMarketBar } from "../components/calculator/SymbolMarketBar";
 import { useApp } from "../context/useApp";
@@ -36,11 +36,9 @@ export function CalculatorPage() {
     symbols,
     activeSymbol,
     setActiveSymbol,
-    setActiveTab,
     sessionVersion,
     bootstrapLoading,
     refreshSymbols,
-    refreshOrderBadge,
     notify,
   } = useApp();
 
@@ -421,19 +419,6 @@ export function CalculatorPage() {
     });
   }, []);
 
-  const handleOrdersQueued = useCallback(
-    async (count: number) => {
-      await refreshOrderBadge();
-      notify(
-        "success",
-        `已加入 ${count} 筆買單至審查佇列`,
-        "已為您切換至「下單審查佇列」進行覆核與管理。",
-      );
-      setActiveTab("orders");
-    },
-    [refreshOrderBadge, notify, setActiveTab],
-  );
-
   const isSavedSymbol = symbols.includes(form.symbol.trim().toUpperCase());
 
   return (
@@ -493,15 +478,12 @@ export function CalculatorPage() {
                 result={result}
                 currentPrice={form.current_price.trim() || null}
               />
-              <QueueSelectionBar
+              <ExportSelectionBar
                 result={result}
                 currentPrice={form.current_price.trim() || null}
                 selectedKeys={selectedOrderKeys}
                 onSelectAll={(keys) => setSelectedOrderKeys(new Set(keys))}
                 onClearSelection={() => setSelectedOrderKeys(new Set())}
-                onQueued={(count) => {
-                  void handleOrdersQueued(count);
-                }}
                 onExportedCsv={(filename, rowCount) => {
                   notify(
                     "success",
@@ -510,7 +492,7 @@ export function CalculatorPage() {
                   );
                 }}
               />
-              <HoldingsOrdersTable
+              <HoldingsLotsTable
                 holdings={result.holdings}
                 mode={result.mode}
                 selectedKeys={selectedOrderKeys}

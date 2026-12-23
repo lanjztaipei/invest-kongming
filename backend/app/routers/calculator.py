@@ -1,16 +1,20 @@
-"""Stateless buy-only grid planning calculator route."""
+"""Stateless buy-only grid planning calculator and TWS Basket CSV export routes."""
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, Response
 
 from app.core.decimal_utils import fmt_price, fmt_ratio
 from app.core.fees import resolve_fee_schedule
 from app.core.strategy import HoldingLotInput, StrategyInput, compute_strategy
+from app.core.tws_basket_csv import TwsBasketOrderInput, render_tws_basket_csv
+from app.dependencies import get_clock
+from app.providers.base import Clock
 from app.schemas.calculator import (
     CalculatorComputeRequest,
     CalculatorComputeResponse,
     ComputedLotSchema,
+    ExportTwsCsvRequest,
     FeeScheduleSchema,
     FutureGridLevelSchema,
     StrategyDashboardSchema,
@@ -136,4 +140,39 @@ def calculator_compute(payload: CalculatorComputeRequest) -> CalculatorComputeRe
             )
             for grid_level in result.future_grid
         ],
+    )
+
+
+@router.post("/export-tws-csv")
+def export_tws_basket_csv(
+    payload: ExportTwsCsvRequest,
+    clock: Clock = Depends(get_clock),
+) -> Response:
+    csv_inputs = [
+        TwsBasketOrderInput(
+            symbol=item.symbol,
+            order_type=item.order_type,
+            shares=item.shares,
+            trigger_price=item.trigger_price,
+            stop_price=item.stop_price,
+            limit_price=item.limit_price,
+            trail_pct=item.trail_pct,
+        )
+        for item in payload.orders
+    ]
+    rendered = render_tws_basket_csv(
+        csv_inputs,
+        export_date=clock.now().date(),
+        time_in_force=payload.time_in_force,
+        reference_price=payload.reference_price,
+        account=payload.account,
+    )
+    return Response(
+        content=rendered.csv_text.encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{rendered.filename}"',
+            "Cache-Control": "no-store",
+            "X-Row-Count": str(rendered.row_count),
+        },
     )

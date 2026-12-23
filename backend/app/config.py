@@ -166,14 +166,6 @@ class Settings(BaseSettings):
             "DEMO_MAX_LOTS_PER_SYMBOL", "KONGMING_DEMO_MAX_LOTS_PER_SYMBOL"
         ),
     )
-    demo_max_orders_per_session: int = Field(
-        default=200,
-        ge=1,
-        le=10000,
-        validation_alias=AliasChoices(
-            "DEMO_MAX_ORDERS_PER_SESSION", "KONGMING_DEMO_MAX_ORDERS_PER_SESSION"
-        ),
-    )
     rate_limit_enabled: bool = Field(
         default=True,
         validation_alias=AliasChoices("RATE_LIMIT_ENABLED", "KONGMING_RATE_LIMIT_ENABLED"),

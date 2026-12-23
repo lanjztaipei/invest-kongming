@@ -28,7 +28,7 @@ from app.providers.yfinance_provider import (
     YFinanceFetcher,
     ensure_ascii_ca_bundle,
 )
-from app.routers import calculator, demo, holdings, market, orders
+from app.routers import calculator, demo, holdings, market
 from app.storage.atr_cache_store import SqlAlchemyAtrCacheStore
 from app.storage.demo_session import SqlAlchemyDemoSessionManager
 
@@ -199,7 +199,7 @@ def create_app(
 
     application = FastAPI(
         title="Invest Kongming（孔明）API",
-        description="每日開盤前一次頻率的交易掛單決策支援系統（波動率自適應網格 VAG Grid）",
+        description="每日盤後一次頻率的交易掛單決策支援系統（純買入分批接刀百分比網格與 IBKR TWS BasketTrader .csv 匯出）",
         version="0.1.0",
         debug=resolved_settings.env == "dev",
         lifespan=lifespan,
@@ -273,7 +273,6 @@ def create_app(
     application.include_router(market.router, prefix="/api/v1")
     application.include_router(calculator.router, prefix="/api/v1")
     application.include_router(holdings.router, prefix="/api/v1")
-    application.include_router(orders.router, prefix="/api/v1")
 
     spa_static_enabled = _mount_spa_static(application, resolved_settings.static_dir)
 

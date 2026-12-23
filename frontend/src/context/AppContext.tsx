@@ -8,13 +8,11 @@ import {
 } from "react";
 import {
   fetchAppMeta,
-  fetchBrokerHealth,
   getErrorMessage,
   listHoldingSymbols,
-  listOrders,
   resetDemoSession,
 } from "../api";
-import type { AppMetaResponse, BrokerHealthResponse } from "../types/api";
+import type { AppMetaResponse } from "../types/api";
 import {
   AppContext,
   type AppContextValue,
@@ -26,15 +24,11 @@ import {
 const TAB_PATH_MAP: Record<NavTab, string> = {
   calculator: "/",
   holdings: "/holdings",
-  orders: "/orders",
 };
 
 function resolveTabFromPath(pathname: string): NavTab {
   if (pathname.startsWith("/holdings")) {
     return "holdings";
-  }
-  if (pathname.startsWith("/orders")) {
-    return "orders";
   }
   return "calculator";
 }
@@ -51,12 +45,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     resolveTabFromPath(window.location.pathname),
   );
   const [meta, setMeta] = useState<AppMetaResponse | null>(null);
-  const [brokerHealth, setBrokerHealth] = useState<BrokerHealthResponse | null>(
-    null,
-  );
   const [symbols, setSymbols] = useState<string[]>([]);
   const [activeSymbol, setActiveSymbol] = useState<string | null>(null);
-  const [pendingOrdersCount, setPendingOrdersCount] = useState<number>(0);
   const [sessionVersion, setSessionVersion] = useState<number>(0);
   const [bootstrapLoading, setBootstrapLoading] = useState<boolean>(true);
   const [bootstrapError, setBootstrapError] = useState<string | null>(null);
@@ -112,18 +102,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("popstate", handlePopState);
   }, []);
 
-  const refreshOrderBadge = useCallback(async () => {
-    try {
-      const res = await listOrders();
-      const count = res.orders.filter(
-        (item) => item.status === "draft" || item.status === "pending_review",
-      ).length;
-      setPendingOrdersCount(count);
-    } catch {
-      // Keep previous badge count on transient polling failure
-    }
-  }, []);
-
   const refreshSymbols = useCallback(
     async (preferredSymbol?: string | null): Promise<string[]> => {
       const res = await listHoldingSymbols();
@@ -146,8 +124,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setBootstrapLoading(true);
     setBootstrapError(null);
     try {
-      // Fetch holdings first (or in parallel with meta) so Demo mode cookie
-      // is established by session-scoped routes before querying orders.
       const [metaRes, holdingsRes] = await Promise.all([
         fetchAppMeta(),
         listHoldingSymbols(),
@@ -160,17 +136,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
         return holdingsRes.symbols[0] ?? null;
       });
-
-      const [healthRes, ordersRes] = await Promise.all([
-        fetchBrokerHealth(),
-        listOrders(),
-      ]);
-      setBrokerHealth(healthRes);
-      setPendingOrdersCount(
-        ordersRes.orders.filter(
-          (item) => item.status === "draft" || item.status === "pending_review",
-        ).length,
-      );
     } catch (err) {
       setBootstrapError(getErrorMessage(err, "無法載入系統狀態"));
     } finally {
@@ -188,12 +153,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const res = await resetDemoSession();
       setSymbols(res.symbols);
       setActiveSymbol(res.symbols[0] ?? null);
-      setPendingOrdersCount(0);
       setSessionVersion((v) => v + 1);
       notify(
         "success",
         "已重置範例資料",
-        `已還原 ${res.symbols.length} 檔預設美股／ETF（${res.symbols.join("、")}）並清空待審訂單。`,
+        `已還原 ${res.symbols.length} 檔預設美股／ETF（${res.symbols.join("、")}）。`,
       );
       return true;
     } catch (err) {
@@ -209,11 +173,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       activeTab,
       setActiveTab,
       meta,
-      brokerHealth,
       symbols,
       activeSymbol,
       setActiveSymbol,
-      pendingOrdersCount,
       sessionVersion,
       bootstrapLoading,
       bootstrapError,
@@ -223,17 +185,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
       dismissToast,
       refreshBootstrap,
       refreshSymbols,
-      refreshOrderBadge,
       handleDemoReset,
     }),
     [
       activeTab,
       setActiveTab,
       meta,
-      brokerHealth,
       symbols,
       activeSymbol,
-      pendingOrdersCount,
+      setActiveSymbol,
       sessionVersion,
       bootstrapLoading,
       bootstrapError,
@@ -243,7 +203,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       dismissToast,
       refreshBootstrap,
       refreshSymbols,
-      refreshOrderBadge,
       handleDemoReset,
     ],
   );
