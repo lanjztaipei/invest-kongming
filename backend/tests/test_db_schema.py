@@ -8,7 +8,7 @@ from decimal import Decimal
 import pytest
 from sqlalchemy.exc import IntegrityError
 
-from app.core.errors import NotFoundError, ValidationError
+from app.core.errors import BaseLotExistsError, NotFoundError
 from app.db import (
     AtrCacheModel,
     Base,
@@ -53,17 +53,10 @@ def test_postgres_schema_decimal_precision_and_constraints(db_session_factory) -
             budget=Decimal("10000.00"),
             initial_price=Decimal("225.50"),
             base_ratio=Decimal("0.30"),
-            grid_step_atr_mult=Decimal("0.6"),
-            trail_buffer_atr_mult=Decimal("0.15"),
-            stop_limit_slippage_atr_mult=Decimal("0.05"),
-            take_profit_atr_mult=Decimal("0.5"),
-            max_depth_atr_mult=Decimal("6"),
-            realized_profit=Decimal("123.45"),
-            base_profit_pool=Decimal("37.04"),
-            atr_14_pct=Decimal("0.023456"),
-            atr_50_pct=Decimal("0.019876"),
-            atr_source="fetched",
-            atr_date="2026-11-23",
+            grid_step_pct=Decimal("0.020000"),
+            trail_buffer_pct=Decimal("0.005000"),
+            stop_limit_slippage_pct=Decimal("0.002000"),
+            max_depth_pct=Decimal("0.200000"),
         )
         holding.lots.append(
             HoldingLotModel(
@@ -90,7 +83,6 @@ def test_postgres_schema_decimal_precision_and_constraints(db_session_factory) -
             OrderModel(
                 id="00000000-0000-0000-0000-000000000301",
                 session_id=test_session_id,
-                order_group_id="00000000-0000-0000-0000-000000000901",
                 symbol="AAPL",
                 side="BUY",
                 order_type="STP_LMT",
@@ -101,7 +93,6 @@ def test_postgres_schema_decimal_precision_and_constraints(db_session_factory) -
                 stop_price=Decimal("220.67"),
                 limit_price=Decimal("221.19"),
                 trail_pct=Decimal("0.002300"),
-                outside_rth=True,
                 estimated_notional=Decimal("1100.75"),
                 status="pending_review",
                 idempotency_key="batch-key-1",
@@ -119,10 +110,10 @@ def test_postgres_schema_decimal_precision_and_constraints(db_session_factory) -
         assert fetched is not None
         assert fetched.budget == Decimal("10000.00")
         assert fetched.base_ratio == Decimal("0.30")
-        assert str(fetched.grid_step_atr_mult) == "0.6"
-        assert str(fetched.trail_buffer_atr_mult) == "0.15"
-        assert str(fetched.stop_limit_slippage_atr_mult) == "0.05"
-        assert fetched.atr_14_pct == Decimal("0.023456")
+        assert fetched.grid_step_pct == Decimal("0.020000")
+        assert fetched.trail_buffer_pct == Decimal("0.005000")
+        assert fetched.stop_limit_slippage_pct == Decimal("0.002000")
+        assert fetched.max_depth_pct == Decimal("0.200000")
         assert len(fetched.lots) == 1
         assert fetched.lots[0].price == Decimal("225.50")
 
@@ -155,10 +146,10 @@ def test_sqlalchemy_holdings_store_session_isolation_and_atomicity(db_session_fa
         budget=Decimal("10000"),
         initial_price=Decimal("100"),
         base_ratio=Decimal("0.30"),
-        grid_step_atr_mult=Decimal("0.6"),
-        trail_buffer_atr_mult=Decimal("0.1"),
-        take_profit_atr_mult=Decimal("0.5"),
-        max_depth_atr_mult=Decimal("6"),
+        grid_step_pct=Decimal("0.02"),
+        trail_buffer_pct=Decimal("0.005"),
+        stop_limit_slippage_pct=Decimal("0.002"),
+        max_depth_pct=Decimal("0.20"),
     )
     assert store_a.list_symbols() == ["AAPL"]
     assert store_b.list_symbols() == []
@@ -171,23 +162,22 @@ def test_sqlalchemy_holdings_store_session_isolation_and_atomicity(db_session_fa
         budget=Decimal("20000"),
         initial_price=Decimal("200"),
         base_ratio=Decimal("0.30"),
-        grid_step_atr_mult=Decimal("0.6"),
-        trail_buffer_atr_mult=Decimal("0.1"),
-        take_profit_atr_mult=Decimal("0.5"),
-        max_depth_atr_mult=Decimal("6"),
+        grid_step_pct=Decimal("0.025"),
+        trail_buffer_pct=Decimal("0.005"),
+        stop_limit_slippage_pct=Decimal("0.002"),
+        max_depth_pct=Decimal("0.25"),
     )
     assert holding_a.budget == Decimal("10000.00")
     assert holding_b.budget == Decimal("20000.00")
 
-    # Add a grid lot to Session A and verify failed settlement rolls back cleanly
+    # Add a grid lot to Session A and verify duplicate base lot error rolls back cleanly
     grid_id, _ = store_a.add_lot("AAPL", lot_type="grid", price=Decimal("95.00"), shares=10)
-    with pytest.raises(ValidationError):
-        store_a.settle_lot("AAPL", grid_id, exit_price=Decimal("90.00"))
+    with pytest.raises(BaseLotExistsError):
+        store_a.update_lot("AAPL", grid_id, lot_type="base", price=Decimal("95.00"), shares=10)
 
-    after_failed_settle = store_a.get("AAPL")
-    assert len(after_failed_settle.lots) == 2
-    assert after_failed_settle.realized_profit == Decimal("0.00")
-    assert after_failed_settle.base_profit_pool == Decimal("0.00")
+    after_failed_update = store_a.get("AAPL")
+    assert len(after_failed_update.lots) == 2
+    assert after_failed_update.lots[1].type == "grid"
 
     # Deleting Session A's symbol must not affect Session B
     store_a.delete_symbol("AAPL")

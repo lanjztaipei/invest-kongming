@@ -19,7 +19,7 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { id: "calculator", label: "策略試算", enLabel: "Calculator", Icon: Calculator },
-  { id: "holdings", label: "持股與結算", enLabel: "Holdings", Icon: Briefcase },
+  { id: "holdings", label: "持股管理", enLabel: "Holdings", Icon: Briefcase },
   {
     id: "orders",
     label: "下單審查佇列",
@@ -46,9 +46,7 @@ export function TopNav() {
       ? "Connecting…"
       : isDemo
         ? "Cloud Demo (Mock)"
-        : meta.broker === "ibkr"
-          ? "Self-Hosted (IBKR)"
-          : "Self-Hosted (Mock)";
+        : "Self-Hosted (Local)";
 
   const modeBadgeClass =
     meta === null

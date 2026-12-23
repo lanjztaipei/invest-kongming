@@ -1,4 +1,4 @@
-"""Request and response schemas for Human-in-the-Loop order review and broker routes."""
+"""Request and response schemas for Human-in-the-Loop buy-only order review routes."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ class BrokerHealthResponse(BaseModel):
 
 class OrderDraftRequest(BaseModel):
     symbol: str
-    side: OrderSide
+    side: OrderSide = "BUY"
     order_type: OrderType
     source_kind: OrderSourceKind
     shares: StrictIntInput
@@ -34,13 +34,7 @@ class OrderDraftRequest(BaseModel):
     stop_price: DecimalInput | None = None
     limit_price: DecimalInput | None = None
     trail_pct: DecimalInput | None = None
-    outside_rth: bool = True
-    source_lot_id: str | None = None
     grid_level: StrictIntInput | None = None
-    order_group_id: str | None = None
-    parent_order_id: str | None = None
-    client_ref: str | None = None
-    parent_client_ref: str | None = None
     estimated_fee: DecimalInput | None = None
 
 
@@ -53,14 +47,12 @@ class OrderPreviewItemSchema(BaseModel):
     side: OrderSide
     order_type: OrderType
     source_kind: OrderSourceKind
-    source_lot_id: str | None = None
     grid_level: int | None = None
     shares: int
     trigger_price: str | None = None
     stop_price: str | None = None
     limit_price: str | None = None
     trail_pct: str | None = None
-    outside_rth: bool
     reference_price: str
     estimated_notional: str
     estimated_fee: str
@@ -99,8 +91,6 @@ class SimulateFillRequest(BaseModel):
 
 class OrderResponse(BaseModel):
     id: str
-    order_group_id: str | None = None
-    parent_order_id: str | None = None
     broker_name: BrokerName
     broker_order_id: str | None = None
     idempotency_key: str | None = None
@@ -108,14 +98,12 @@ class OrderResponse(BaseModel):
     side: OrderSide
     order_type: OrderType
     source_kind: OrderSourceKind
-    source_lot_id: str | None = None
     grid_level: int | None = None
     shares: int
     trigger_price: str | None = None
     stop_price: str | None = None
     limit_price: str | None = None
     trail_pct: str | None = None
-    outside_rth: bool
     estimated_notional: str | None = None
     estimated_fee: str | None = None
     status: OrderStatus

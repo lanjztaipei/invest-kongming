@@ -2,12 +2,8 @@ import type {
   AddLotResponse,
   DeleteHoldingResponse,
   HoldingResponse,
-  HoldingSettlementsResponse,
   HoldingsListResponse,
   LotMutationRequest,
-  PortfolioFeeSummaryResponse,
-  SettleLotRequest,
-  SettleLotResponse,
   UpsertHoldingRequest,
 } from "../types/api";
 import { apiRequest } from "./client";
@@ -82,39 +78,5 @@ export function deleteHoldingLot(
   return apiRequest<HoldingResponse>(
     `/api/v1/holdings/${encodeSymbol(symbol)}/lots/${encodeURIComponent(lotId)}`,
     { method: "DELETE" },
-  );
-}
-
-export function settleHoldingLot(
-  symbol: string,
-  lotId: string,
-  payload: SettleLotRequest,
-): Promise<SettleLotResponse> {
-  return apiRequest<SettleLotResponse>(
-    `/api/v1/holdings/${encodeSymbol(symbol)}/lots/${encodeURIComponent(lotId)}/settle`,
-    {
-      method: "POST",
-      body: payload,
-    },
-  );
-}
-
-export function fetchHoldingSettlements(
-  symbol: string,
-  signal?: AbortSignal,
-): Promise<HoldingSettlementsResponse> {
-  return apiRequest<HoldingSettlementsResponse>(
-    `/api/v1/holdings/${encodeSymbol(symbol)}/settlements`,
-    { signal },
-  );
-}
-
-export function fetchPortfolioFeeSummary(
-  recentLimit = 50,
-  signal?: AbortSignal,
-): Promise<PortfolioFeeSummaryResponse> {
-  return apiRequest<PortfolioFeeSummaryResponse>(
-    `/api/v1/settlements/summary?recent_limit=${encodeURIComponent(String(recentLimit))}`,
-    { signal },
   );
 }

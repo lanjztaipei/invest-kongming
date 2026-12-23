@@ -70,7 +70,7 @@ export function OrderDetailDrawer({
         if (cancelled) return;
         setOrder(res);
         setFillPrice(
-          res.limit_price ?? res.stop_price ?? res.trigger_price ?? "",
+          res.stop_price ?? res.limit_price ?? res.trigger_price ?? "",
         );
         setFillShares(String(res.shares));
         setFillActualFee(res.estimated_fee ?? "");
@@ -215,7 +215,7 @@ export function OrderDetailDrawer({
         <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
           <div>
             <h2 className="text-base font-bold text-slate-900">
-              委託明細與審計紀錄（Order Audit）
+              買單明細與審計紀錄（Order Audit）
             </h2>
             {order && (
               <p className="mt-0.5 font-mono text-[11px] text-slate-400">
@@ -251,13 +251,7 @@ export function OrderDetailDrawer({
                 >
                   {statusMeta.label} ({statusMeta.en})
                 </span>
-                <span
-                  className={`rounded px-2 py-0.5 font-mono text-xs font-bold ${
-                    order.side === "BUY"
-                      ? "bg-emerald-100 text-emerald-800"
-                      : "bg-rose-100 text-rose-800"
-                  }`}
-                >
+                <span className="rounded bg-emerald-100 px-2 py-0.5 font-mono text-xs font-bold text-emerald-800">
                   {order.side} {order.order_type}
                 </span>
               </div>
@@ -301,15 +295,15 @@ export function OrderDetailDrawer({
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-slate-500">追蹤緩衝 trail_pct</dt>
+                  <dt className="text-slate-500">追蹤反彈 trail_pct</dt>
                   <dd className="tabular-nums mt-0.5 font-mono text-slate-900">
                     {formatPercent(order.trail_pct)}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-slate-500">盤前盤後 outside_rth</dt>
+                  <dt className="text-slate-500">交易時段</dt>
                   <dd className="mt-0.5 font-mono text-slate-900">
-                    {order.outside_rth ? "true（啟用）" : "false（僅正規盤）"}
+                    正規時段（Rth=TRUE）
                   </dd>
                 </div>
                 <div>
@@ -342,19 +336,6 @@ export function OrderDetailDrawer({
                       : "—"}
                   </dd>
                 </div>
-                {order.order_group_id && (
-                  <div className="col-span-2">
-                    <dt className="text-slate-500">父子單群組 ID</dt>
-                    <dd className="mt-0.5 font-mono text-[11px] break-all text-slate-700">
-                      {order.order_group_id}
-                      {order.parent_order_id && (
-                        <span className="block text-slate-400">
-                          parent_order_id: {order.parent_order_id}
-                        </span>
-                      )}
-                    </dd>
-                  </div>
-                )}
                 {order.idempotency_key && (
                   <div className="col-span-2">
                     <dt className="text-slate-500">冪等鍵 idempotency_key</dt>

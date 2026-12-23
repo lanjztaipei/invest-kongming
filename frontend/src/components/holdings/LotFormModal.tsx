@@ -217,7 +217,7 @@ export function LotFormModal({
                       }`}
                     >
                       {option === "grid"
-                        ? "網格加碼部位（可停利結算）"
+                        ? "接刀網格部位（計入已用層數）"
                         : "核心底倉（每標的限 1 筆）"}
                     </div>
                   </button>

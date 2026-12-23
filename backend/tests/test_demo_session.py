@@ -12,7 +12,6 @@ from app.core.strategy import (
     HoldingLotInput,
     StrategyInput,
     compute_strategy,
-    validate_atr_params,
     validate_core_params,
     validate_lot_fields,
 )
@@ -37,21 +36,14 @@ def test_demo_seed_holdings_are_valid_and_computable() -> None:
             budget=seed.budget,
             initial_price=seed.initial_price,
             base_ratio=seed.base_ratio,
-            grid_step_atr_mult=seed.grid_step_atr_mult,
-            trail_buffer_atr_mult=seed.trail_buffer_atr_mult,
-            take_profit_atr_mult=seed.take_profit_atr_mult,
-            max_depth_atr_mult=seed.max_depth_atr_mult,
-            realized_profit=seed.realized_profit,
-            base_profit_pool=seed.base_profit_pool,
-        )
-        validate_atr_params(
-            atr_14_pct=seed.atr_14_pct,
-            atr_50_pct=seed.atr_50_pct,
-            grid_step_atr_mult=seed.grid_step_atr_mult,
+            grid_step_pct=seed.grid_step_pct,
+            trail_buffer_pct=seed.trail_buffer_pct,
+            stop_limit_slippage_pct=seed.stop_limit_slippage_pct,
+            max_depth_pct=seed.max_depth_pct,
         )
         base_count = 0
         for lot in seed.lots:
-            validate_lot_fields(lot.type, lot.price, lot.shares)
+            validate_lot_fields(lot.type, lot.price, lot.shares, buy_fee=lot.buy_fee)
             if lot.type == "base":
                 base_count += 1
         assert base_count == 1
@@ -62,20 +54,17 @@ def test_demo_seed_holdings_are_valid_and_computable() -> None:
                 budget=seed.budget,
                 initial_price=seed.initial_price,
                 base_ratio=seed.base_ratio,
-                grid_step_atr_mult=seed.grid_step_atr_mult,
-                trail_buffer_atr_mult=seed.trail_buffer_atr_mult,
-                take_profit_atr_mult=seed.take_profit_atr_mult,
-                max_depth_atr_mult=seed.max_depth_atr_mult,
-                realized_profit=seed.realized_profit,
-                base_profit_pool=seed.base_profit_pool,
-                atr_14_pct=seed.atr_14_pct,
-                atr_50_pct=seed.atr_50_pct,
+                grid_step_pct=seed.grid_step_pct,
+                trail_buffer_pct=seed.trail_buffer_pct,
+                stop_limit_slippage_pct=seed.stop_limit_slippage_pct,
+                max_depth_pct=seed.max_depth_pct,
                 holdings=tuple(
                     HoldingLotInput(
                         id=f"seed-{idx}",
                         type=lot.type,
                         price=lot.price,
                         shares=lot.shares,
+                        buy_fee=lot.buy_fee,
                         filled_at=lot.filled_at,
                         note=lot.note,
                     )
@@ -131,7 +120,6 @@ def test_demo_first_visit_auto_seeds_and_sets_httponly_cookie_flags(
         "broker": "mock",
         "demo_reset_enabled": True,
     }
-    # /meta does not needlessly issue a demo session cookie
     assert "set-cookie" not in meta_resp.headers
 
     resp = dev_client.get("/api/v1/holdings")
@@ -145,7 +133,6 @@ def test_demo_first_visit_auto_seeds_and_sets_httponly_cookie_flags(
     assert "Max-Age=43200" in set_cookie
     assert "Secure" not in set_cookie
 
-    # Prod environment must include Secure attribute on cookie
     prod_client = make_client(app_mode="demo", env="prod", demo_session_ttl_hours=24)
     prod_resp = prod_client.get("/api/v1/holdings/AAPL")
     assert prod_resp.status_code == 200
@@ -165,7 +152,6 @@ def test_demo_unknown_ticker_on_first_visit_still_sets_cookie(
     assert resp.json()["code"] == "NOT_FOUND"
     assert "kongming_demo_session=" in resp.headers.get("set-cookie", "")
 
-    # Subsequent call reuses the created session cookie and sees the 5 seeded tickers
     first_sid = client.cookies.get("kongming_demo_session")
     assert first_sid is not None
     list_resp = client.get("/api/v1/holdings")
@@ -174,27 +160,25 @@ def test_demo_unknown_ticker_on_first_visit_still_sets_cookie(
     assert client.cookies.get("kongming_demo_session") == first_sid
 
 
-def test_demo_multi_visitor_isolation_and_crud_settlement(
+def test_demo_multi_visitor_isolation_and_crud(
     make_client: ClientFactory,
     db_session_factory: sessionmaker[Session],
 ) -> None:
-    # Seed a self-hosted ("default") holding to ensure demo visitors can never see or touch it
     default_store = SqlAlchemyHoldingsStore(db_session_factory, session_id=DEFAULT_SESSION_ID)
     default_store.upsert_params(
         "BRK.B",
         budget=Decimal("50000"),
         initial_price=Decimal("450"),
         base_ratio=Decimal("0.30"),
-        grid_step_atr_mult=Decimal("0.6"),
-        trail_buffer_atr_mult=Decimal("0.1"),
-        take_profit_atr_mult=Decimal("0.5"),
-        max_depth_atr_mult=Decimal("6"),
+        grid_step_pct=Decimal("0.02"),
+        trail_buffer_pct=Decimal("0.005"),
+        stop_limit_slippage_pct=Decimal("0.002"),
+        max_depth_pct=Decimal("0.20"),
     )
 
     visitor_a = make_client(app_mode="demo")
     visitor_b = make_client(app_mode="demo")
 
-    # Even if Visitor A tries to spoof cookie="default", it must get a fresh isolated demo session
     resp_a = visitor_a.get(
         "/api/v1/holdings",
         headers={"Cookie": f"kongming_demo_session={DEFAULT_SESSION_ID}"},
@@ -211,7 +195,7 @@ def test_demo_multi_visitor_isolation_and_crud_settlement(
     assert sid_b is not None
     assert sid_b != sid_a
 
-    # Visitor A performs CRUD and settlement: delete MSFT, add TSLA, settle an NVDA grid lot
+    # Visitor A mutates holdings: delete MSFT, add TSLA, delete one NVDA grid lot
     assert visitor_a.delete("/api/v1/holdings/MSFT").status_code == 200
     put_tsla = visitor_a.put(
         "/api/v1/holdings/TSLA",
@@ -221,14 +205,10 @@ def test_demo_multi_visitor_isolation_and_crud_settlement(
 
     nvda_a = visitor_a.get("/api/v1/holdings/NVDA").json()
     grid_lot_id = next(lot["id"] for lot in nvda_a["lots"] if lot["type"] == "grid")
-    settle_resp = visitor_a.post(
-        f"/api/v1/holdings/NVDA/lots/{grid_lot_id}/settle",
-        json={"exit_price": "150.00"},
-    )
-    assert settle_resp.status_code == 200
-    assert len(settle_resp.json()["holding"]["lots"]) == 2
+    del_lot_resp = visitor_a.delete(f"/api/v1/holdings/NVDA/lots/{grid_lot_id}")
+    assert del_lot_resp.status_code == 200
+    assert len(del_lot_resp.json()["lots"]) == 2
 
-    # Visitor A sees its mutated state
     assert visitor_a.get("/api/v1/holdings").json() == {
         "symbols": ["AAPL", "GLDM", "GOOGL", "NVDA", "TSLA"]
     }
@@ -238,7 +218,7 @@ def test_demo_multi_visitor_isolation_and_crud_settlement(
     nvda_b = visitor_b.get("/api/v1/holdings/NVDA").json()
     assert len(nvda_b["lots"]) == 3
 
-    # Self-hosted default store is also completely untouched
+    # Self-hosted default store is also untouched
     assert default_store.list_symbols() == ["BRK.B"]
 
 
@@ -253,11 +233,9 @@ def test_demo_expired_or_missing_session_transparently_rebuilds_without_404(
     original_sid = client.cookies.get("kongming_demo_session")
     assert original_sid is not None
 
-    # Mutate holdings in original session
     assert client.delete("/api/v1/holdings/GLDM").status_code == 200
     assert "GLDM" not in client.get("/api/v1/holdings").json()["symbols"]
 
-    # Case 1: Advance clock past TTL -> next request transparently creates fresh seeded session
     clock.advance(hours=3)
     after_expire = client.get("/api/v1/holdings/GLDM")
     assert after_expire.status_code == 200
@@ -266,7 +244,6 @@ def test_demo_expired_or_missing_session_transparently_rebuilds_without_404(
     assert rebuilt_sid is not None
     assert rebuilt_sid != original_sid
 
-    # Expired session row and its holdings must have been purged
     with db_session_factory() as db:
         assert db.get(DemoSessionModel, original_sid) is None
         old_holdings = list(
@@ -274,7 +251,6 @@ def test_demo_expired_or_missing_session_transparently_rebuilds_without_404(
         )
         assert old_holdings == []
 
-    # Case 2: Session deleted directly from DB -> cookie still triggers transparent rebuild (never 404)
     with db_session_factory() as db:
         db.execute(delete(HoldingModel).where(HoldingModel.session_id == rebuilt_sid))
         db.execute(delete(DemoSessionModel).where(DemoSessionModel.session_id == rebuilt_sid))
@@ -302,7 +278,6 @@ def test_demo_reset_restores_clean_seeds_and_clears_orders(
     assert sid_a is not None
     assert sid_b is not None
 
-    # Mutate Visitor A holdings + insert an order and idempotency record for Visitor A
     assert visitor_a.delete("/api/v1/holdings/AAPL").status_code == 200
     assert (
         visitor_a.put(
@@ -335,7 +310,6 @@ def test_demo_reset_restores_clean_seeds_and_clears_orders(
         )
         db.commit()
 
-    # Reset Visitor A
     reset_resp = visitor_a.post("/api/v1/demo/reset")
     assert reset_resp.status_code == 200
     assert reset_resp.json() == {"reset": True, "symbols": list(DEMO_SEED_SYMBOLS)}
@@ -343,7 +317,6 @@ def test_demo_reset_restores_clean_seeds_and_clears_orders(
     assert visitor_a.get("/api/v1/holdings").json() == {"symbols": list(DEMO_SEED_SYMBOLS)}
     assert len(visitor_a.get("/api/v1/holdings/AAPL").json()["lots"]) == 3
 
-    # Orders for Visitor A were cleared as part of reset
     with db_session_factory() as db:
         remaining_orders = list(
             db.scalars(select(OrderModel).where(OrderModel.session_id == sid_a)).all()
@@ -356,12 +329,10 @@ def test_demo_reset_restores_clean_seeds_and_clears_orders(
         assert remaining_orders == []
         assert remaining_subs == []
 
-    # Visitor B's state was NOT reset
     assert visitor_b.get("/api/v1/holdings").json() == {
         "symbols": ["AAPL", "GLDM", "GOOGL", "NVDA"]
     }
 
-    # Calling reset with no cookie transparently creates a fresh seeded session
     fresh_visitor = make_client(app_mode="demo")
     fresh_reset = fresh_visitor.post("/api/v1/demo/reset")
     assert fresh_reset.status_code == 200
@@ -380,24 +351,22 @@ def test_cleanup_expired_sessions_removes_only_expired_demo_data(
         cleanup_interval_seconds=0,
     )
 
-    # Protect self-hosted "default" holding
     default_store = SqlAlchemyHoldingsStore(db_session_factory, session_id=DEFAULT_SESSION_ID)
     default_store.upsert_params(
         "SPY",
         budget=Decimal("10000"),
         initial_price=Decimal("580"),
         base_ratio=Decimal("0.30"),
-        grid_step_atr_mult=Decimal("0.6"),
-        trail_buffer_atr_mult=Decimal("0.1"),
-        take_profit_atr_mult=Decimal("0.5"),
-        max_depth_atr_mult=Decimal("6"),
+        grid_step_pct=Decimal("0.02"),
+        trail_buffer_pct=Decimal("0.005"),
+        stop_limit_slippage_pct=Decimal("0.002"),
+        max_depth_pct=Decimal("0.20"),
     )
 
     expired_sess = manager.ensure_session(None)
     clock.advance(minutes=45)
     active_sess = manager.ensure_session(None)
 
-    # Move past expired_sess TTL (60m total), while active_sess still has 45m left
     clock.advance(minutes=20)
     purged_count = manager.cleanup_expired_sessions()
     assert purged_count == 1
@@ -418,10 +387,8 @@ def test_cleanup_expired_sessions_removes_only_expired_demo_data(
         assert expired_holdings == []
         assert len(active_holdings) == 5
 
-    # Default self-hosted holding remains untouched
     assert default_store.list_symbols() == ["SPY"]
 
-    # Calling reset_session on an expired session purges it and returns a fresh session
     clock.advance(hours=2)
     reset_after_expire = manager.reset_session(active_sess.session_id)
     assert reset_after_expire.created is True

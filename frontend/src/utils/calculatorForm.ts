@@ -14,14 +14,14 @@ export interface CalculatorFormState {
   initial_price: string;
   /** Stored as human percentage string in form, e.g. "30" for 0.30 */
   base_ratio_pct: string;
-  grid_step_atr_mult: string;
-  trail_buffer_atr_mult: string;
-  stop_limit_slippage_atr_mult: string;
-  take_profit_atr_mult: string;
-  max_depth_atr_mult: string;
-  realized_profit: string;
-  realized_fees: string;
-  base_profit_pool: string;
+  /** Stored as human percentage string in form, e.g. "2" for 0.02 */
+  grid_step_pct_input: string;
+  /** Stored as human percentage string in form, e.g. "0.5" for 0.005 */
+  trail_buffer_pct_input: string;
+  /** Stored as human percentage string in form, e.g. "0.2" for 0.002 */
+  stop_limit_slippage_pct_input: string;
+  /** Stored as human percentage string in form, e.g. "20" for 0.20 */
+  max_depth_pct_input: string;
   fee_preset: FeePreset;
   fee_per_share: string;
   /** Stored as human percentage string in form, e.g. "0.15" for 0.0015 */
@@ -29,10 +29,6 @@ export interface CalculatorFormState {
   fee_min: string;
   /** Stored as human percentage string in form, e.g. "1" for 0.01, or "" for no cap */
   fee_max_pct_input: string;
-  /** Stored as human percentage string in form, e.g. "1.85" for 0.018500 */
-  atr_14_pct_input: string;
-  /** Stored as human percentage string in form, e.g. "1.72" for 0.017200 */
-  atr_50_pct_input: string;
   current_price: string;
 }
 
@@ -41,21 +37,15 @@ export const DEFAULT_CALCULATOR_FORM: CalculatorFormState = {
   budget: "20000",
   initial_price: "220.00",
   base_ratio_pct: "30",
-  grid_step_atr_mult: "0.6",
-  trail_buffer_atr_mult: "0.15",
-  stop_limit_slippage_atr_mult: "0.05",
-  take_profit_atr_mult: "0.5",
-  max_depth_atr_mult: "6",
-  realized_profit: "0",
-  realized_fees: "0",
-  base_profit_pool: "0",
+  grid_step_pct_input: "2",
+  trail_buffer_pct_input: "0.5",
+  stop_limit_slippage_pct_input: "0.2",
+  max_depth_pct_input: "20",
   fee_preset: "zero",
   fee_per_share: "0",
   fee_rate_pct_input: "0",
   fee_min: "0.00",
   fee_max_pct_input: "",
-  atr_14_pct_input: "2.00",
-  atr_50_pct_input: "1.90",
   current_price: "",
 };
 
@@ -107,6 +97,62 @@ export function pctInputToRatio(pctInput: string): string | null {
   }
 }
 
+/**
+ * Computes one-click suggested percentage parameters from read-only market ATR reference:
+ * - grid_step_pct = 0.60 * max(atr_14_pct, atr_50_pct)
+ * - trail_buffer_pct = 0.15 * atr_14_pct (2 decimal places in %, matching IBKR 0.01% step)
+ * - stop_limit_slippage_pct = 0.05 * atr_14_pct
+ * - max_depth_pct = 1 - (1 - grid_step_pct)^10 (rounded up to 0.01% so geometric log floor yields 10 levels)
+ */
+export function suggestParamsFromAtr(
+  atr14Pct: string,
+  atr50Pct: string,
+): Pick<
+  CalculatorFormState,
+  | "grid_step_pct_input"
+  | "trail_buffer_pct_input"
+  | "stop_limit_slippage_pct_input"
+  | "max_depth_pct_input"
+> | null {
+  try {
+    const a14 = new Decimal(atr14Pct);
+    const a50 = new Decimal(atr50Pct);
+    if (!a14.isFinite() || !a50.isFinite() || a14.lte(0) || a50.lte(0)) {
+      return null;
+    }
+    const effectiveAtr = Decimal.max(a14, a50);
+    const gridStepPct = Decimal.min(
+      new Decimal("0.5"),
+      effectiveAtr.times("0.6"),
+    ).toDecimalPlaces(4, Decimal.ROUND_HALF_EVEN);
+    const trailPct = Decimal.min(
+      new Decimal("0.5"),
+      a14.times("0.15"),
+    ).toDecimalPlaces(4, Decimal.ROUND_HALF_EVEN);
+    const slippagePct = Decimal.min(
+      new Decimal("0.5"),
+      a14.times("0.05"),
+    ).toDecimalPlaces(4, Decimal.ROUND_HALF_EVEN);
+
+    const exactTenLevelDepth = new Decimal(1).minus(
+      new Decimal(1).minus(gridStepPct).pow(10),
+    );
+    const maxDepthPct = Decimal.min(
+      new Decimal("0.95"),
+      exactTenLevelDepth.toDecimalPlaces(4, Decimal.ROUND_CEIL),
+    );
+
+    return {
+      grid_step_pct_input: gridStepPct.times(100).toString(),
+      trail_buffer_pct_input: trailPct.times(100).toString(),
+      stop_limit_slippage_pct_input: slippagePct.times(100).toString(),
+      max_depth_pct_input: maxDepthPct.times(100).toString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function formFromHolding(
   holding: HoldingResponse,
   currentPrice = "",
@@ -116,21 +162,18 @@ export function formFromHolding(
     budget: holding.budget,
     initial_price: holding.initial_price,
     base_ratio_pct: ratioToPctInput(holding.base_ratio, "30"),
-    grid_step_atr_mult: holding.grid_step_atr_mult,
-    trail_buffer_atr_mult: holding.trail_buffer_atr_mult,
-    stop_limit_slippage_atr_mult: holding.stop_limit_slippage_atr_mult,
-    take_profit_atr_mult: holding.take_profit_atr_mult,
-    max_depth_atr_mult: holding.max_depth_atr_mult,
-    realized_profit: holding.realized_profit,
-    realized_fees: holding.realized_fees,
-    base_profit_pool: holding.base_profit_pool,
+    grid_step_pct_input: ratioToPctInput(holding.grid_step_pct, "2"),
+    trail_buffer_pct_input: ratioToPctInput(holding.trail_buffer_pct, "0.5"),
+    stop_limit_slippage_pct_input: ratioToPctInput(
+      holding.stop_limit_slippage_pct,
+      "0.2",
+    ),
+    max_depth_pct_input: ratioToPctInput(holding.max_depth_pct, "20"),
     fee_preset: holding.fee_preset,
     fee_per_share: holding.fee_per_share,
     fee_rate_pct_input: ratioToPctInput(holding.fee_rate_pct, "0"),
     fee_min: holding.fee_min,
     fee_max_pct_input: ratioToPctInput(holding.fee_max_pct, ""),
-    atr_14_pct_input: ratioToPctInput(holding.atr_14_pct, "2.00"),
-    atr_50_pct_input: ratioToPctInput(holding.atr_50_pct, "1.90"),
     current_price: currentPrice,
   };
 }
@@ -138,20 +181,8 @@ export function formFromHolding(
 export function applyMarketDataToHoldingForm(
   holding: HoldingResponse,
   market: MarketDataResponse | null,
-  options: { overrideManualAtr?: boolean } = {},
 ): CalculatorFormState {
-  if (!market) {
-    return formFromHolding(holding);
-  }
-  const baseForm = formFromHolding(holding, market.close);
-  if (holding.atr_source === "manual" && !options.overrideManualAtr) {
-    return baseForm;
-  }
-  return {
-    ...baseForm,
-    atr_14_pct_input: ratioToPctInput(market.atr_14_pct, "2.00"),
-    atr_50_pct_input: ratioToPctInput(market.atr_50_pct, "1.90"),
-  };
+  return formFromHolding(holding, market ? market.close : "");
 }
 
 function isValidDecimalString(value: string): boolean {
@@ -183,29 +214,24 @@ export function buildComputeRequest(
   }
 
   const baseRatio = pctInputToRatio(form.base_ratio_pct);
-  const atr14 = pctInputToRatio(form.atr_14_pct_input);
-  const atr50 = pctInputToRatio(form.atr_50_pct_input);
-  if (!baseRatio || !atr14 || !atr50) {
+  const gridStepPct = pctInputToRatio(form.grid_step_pct_input);
+  const trailBufferPct = pctInputToRatio(form.trail_buffer_pct_input);
+  const stopLimitSlippagePct = pctInputToRatio(
+    form.stop_limit_slippage_pct_input,
+  );
+  const maxDepthPct = pctInputToRatio(form.max_depth_pct_input);
+
+  if (
+    !baseRatio ||
+    !gridStepPct ||
+    !trailBufferPct ||
+    !stopLimitSlippagePct ||
+    !maxDepthPct
+  ) {
     return {
       request: null,
-      error: "請輸入有效的底倉比例與 ATR14% / ATR50% 數值",
+      error: "請輸入有效的底倉比例與各項百分比參數（間隔、追蹤、滑點、最大深度）",
     };
-  }
-
-  const multFields: Array<[string, string]> = [
-    ["grid_step_atr_mult", form.grid_step_atr_mult],
-    ["trail_buffer_atr_mult", form.trail_buffer_atr_mult],
-    ["stop_limit_slippage_atr_mult", form.stop_limit_slippage_atr_mult],
-    ["take_profit_atr_mult", form.take_profit_atr_mult],
-    ["max_depth_atr_mult", form.max_depth_atr_mult],
-    ["realized_profit", form.realized_profit],
-    ["realized_fees", form.realized_fees],
-    ["base_profit_pool", form.base_profit_pool],
-  ];
-  for (const [label, raw] of multFields) {
-    if (!isValidDecimalString(raw)) {
-      return { request: null, error: `欄位 ${label} 須為合法數值` };
-    }
   }
 
   let feePerShare: string | null = null;
@@ -251,14 +277,10 @@ export function buildComputeRequest(
       budget: form.budget.trim(),
       initial_price: form.initial_price.trim(),
       base_ratio: baseRatio,
-      grid_step_atr_mult: form.grid_step_atr_mult.trim(),
-      trail_buffer_atr_mult: form.trail_buffer_atr_mult.trim(),
-      stop_limit_slippage_atr_mult: form.stop_limit_slippage_atr_mult.trim(),
-      take_profit_atr_mult: form.take_profit_atr_mult.trim(),
-      max_depth_atr_mult: form.max_depth_atr_mult.trim(),
-      realized_profit: form.realized_profit.trim(),
-      realized_fees: form.realized_fees.trim(),
-      base_profit_pool: form.base_profit_pool.trim(),
+      grid_step_pct: gridStepPct,
+      trail_buffer_pct: trailBufferPct,
+      stop_limit_slippage_pct: stopLimitSlippagePct,
+      max_depth_pct: maxDepthPct,
       fee_preset: form.fee_preset,
       ...(form.fee_preset !== "zero"
         ? {
@@ -268,8 +290,6 @@ export function buildComputeRequest(
             fee_max_pct: feeMaxPct,
           }
         : {}),
-      atr_14_pct: atr14,
-      atr_50_pct: atr50,
       holdings: simulateNewMode ? [] : holdings,
       current_price: trimmedCurrentPrice || null,
     },

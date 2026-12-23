@@ -479,7 +479,7 @@ export function OrdersPage() {
           </p>
           <p className="mt-1 max-w-md text-xs text-slate-500">
             {orders.length === 0
-              ? "請至「策略試算」勾選欲執行的既有停利或未來加碼子母單，預檢後送入本佇列進行人工覆核。"
+              ? "請至「策略試算」勾選欲執行的分批接刀獨立買單，預檢後送入本佇列進行人工覆核。"
               : "可切換上方狀態分頁或改選「全部標的」檢視其餘委託。"}
           </p>
           {orders.length === 0 && (
@@ -489,7 +489,7 @@ export function OrdersPage() {
               className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
             >
               <Calculator className="h-4 w-4 text-sky-400" />
-              <span>前往策略試算勾選子母單</span>
+              <span>前往策略試算勾選買單</span>
             </button>
           )}
         </div>

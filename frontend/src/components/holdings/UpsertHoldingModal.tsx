@@ -1,13 +1,15 @@
-import { Download, Loader2, X } from "lucide-react";
+import { Download, Loader2, Wand2, X } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { fetchMarketData, getErrorMessage, upsertHolding } from "../../api";
-import type { AtrSource, FeePreset, HoldingResponse } from "../../types/api";
+import type { FeePreset, HoldingResponse, MarketDataResponse } from "../../types/api";
 import {
   feePresetPatch,
   pctInputToRatio,
   ratioToPctInput,
+  suggestParamsFromAtr,
 } from "../../utils/calculatorForm";
 import { FEE_PRESET_MAP, FEE_PRESET_OPTIONS } from "../../utils/fees";
+import { formatPercent } from "../../utils/format";
 
 export interface UpsertHoldingModalProps {
   open: boolean;
@@ -22,23 +24,15 @@ interface FormState {
   budget: string;
   initial_price: string;
   base_ratio_pct: string;
-  grid_step_atr_mult: string;
-  trail_buffer_atr_mult: string;
-  stop_limit_slippage_atr_mult: string;
-  take_profit_atr_mult: string;
-  max_depth_atr_mult: string;
-  realized_profit: string;
-  realized_fees: string;
-  base_profit_pool: string;
+  grid_step_pct_input: string;
+  trail_buffer_pct_input: string;
+  stop_limit_slippage_pct_input: string;
+  max_depth_pct_input: string;
   fee_preset: FeePreset;
   fee_per_share: string;
   fee_rate_pct_input: string;
   fee_min: string;
   fee_max_pct_input: string;
-  atr_14_pct_input: string;
-  atr_50_pct_input: string;
-  atr_source: AtrSource | null;
-  atr_date: string | null;
 }
 
 function buildInitialState(
@@ -51,23 +45,18 @@ function buildInitialState(
       budget: holding.budget,
       initial_price: holding.initial_price,
       base_ratio_pct: ratioToPctInput(holding.base_ratio, "30"),
-      grid_step_atr_mult: holding.grid_step_atr_mult,
-      trail_buffer_atr_mult: holding.trail_buffer_atr_mult,
-      stop_limit_slippage_atr_mult: holding.stop_limit_slippage_atr_mult,
-      take_profit_atr_mult: holding.take_profit_atr_mult,
-      max_depth_atr_mult: holding.max_depth_atr_mult,
-      realized_profit: holding.realized_profit,
-      realized_fees: holding.realized_fees,
-      base_profit_pool: holding.base_profit_pool,
+      grid_step_pct_input: ratioToPctInput(holding.grid_step_pct, "2"),
+      trail_buffer_pct_input: ratioToPctInput(holding.trail_buffer_pct, "0.5"),
+      stop_limit_slippage_pct_input: ratioToPctInput(
+        holding.stop_limit_slippage_pct,
+        "0.2",
+      ),
+      max_depth_pct_input: ratioToPctInput(holding.max_depth_pct, "20"),
       fee_preset: holding.fee_preset,
       fee_per_share: holding.fee_per_share,
       fee_rate_pct_input: ratioToPctInput(holding.fee_rate_pct, "0"),
       fee_min: holding.fee_min,
       fee_max_pct_input: ratioToPctInput(holding.fee_max_pct, ""),
-      atr_14_pct_input: ratioToPctInput(holding.atr_14_pct, ""),
-      atr_50_pct_input: ratioToPctInput(holding.atr_50_pct, ""),
-      atr_source: holding.atr_source,
-      atr_date: holding.atr_date,
     };
   }
   return {
@@ -75,19 +64,11 @@ function buildInitialState(
     budget: "20000",
     initial_price: "",
     base_ratio_pct: "30",
-    grid_step_atr_mult: "0.6",
-    trail_buffer_atr_mult: "0.15",
-    stop_limit_slippage_atr_mult: "0.05",
-    take_profit_atr_mult: "0.5",
-    max_depth_atr_mult: "6",
-    realized_profit: "0",
-    realized_fees: "0",
-    base_profit_pool: "0",
+    grid_step_pct_input: "2",
+    trail_buffer_pct_input: "0.5",
+    stop_limit_slippage_pct_input: "0.2",
+    max_depth_pct_input: "20",
     ...feePresetPatch("ibkr_tiered"),
-    atr_14_pct_input: "",
-    atr_50_pct_input: "",
-    atr_source: null,
-    atr_date: null,
   };
 }
 
@@ -102,15 +83,15 @@ export function UpsertHoldingModal({
     buildInitialState(mode, initialHolding),
   );
   const [fetchingMarket, setFetchingMarket] = useState(false);
+  const [marketRef, setMarketRef] = useState<MarketDataResponse | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [marketNotice, setMarketNotice] = useState<string | null>(null);
 
   useEffect(() => {
     if (open) {
       setForm(buildInitialState(mode, initialHolding));
       setError(null);
-      setMarketNotice(null);
+      setMarketRef(null);
     }
   }, [open, mode, initialHolding]);
 
@@ -136,29 +117,36 @@ export function UpsertHoldingModal({
   const handleFetchMarket = async () => {
     const sym = form.symbol.trim().toUpperCase();
     if (!sym) {
-      setError("請先輸入美股代號再抓取行情");
+      setError("請先輸入美股代號再查詢參考行情");
       return;
     }
     setFetchingMarket(true);
     setError(null);
-    setMarketNotice(null);
     try {
       const market = await fetchMarketData(sym);
+      setMarketRef(market);
       updateField({
         symbol: market.symbol,
-        initial_price: mode === "create" || !form.initial_price ? market.close : form.initial_price,
-        atr_14_pct_input: ratioToPctInput(market.atr_14_pct, ""),
-        atr_50_pct_input: ratioToPctInput(market.atr_50_pct, ""),
-        atr_source: "fetched",
-        atr_date: market.trading_date,
+        initial_price:
+          mode === "create" || !form.initial_price
+            ? market.close
+            : form.initial_price,
       });
-      setMarketNotice(
-        `已帶入 ${market.symbol}（${market.trading_date} 收盤 $${market.close}）`,
-      );
     } catch (err) {
-      setError(getErrorMessage(err, `無法抓取 ${sym} 行情資料`));
+      setError(getErrorMessage(err, `無法抓取 ${sym} 參考行情資料`));
     } finally {
       setFetchingMarket(false);
+    }
+  };
+
+  const handleApplyAtrSuggestion = () => {
+    if (!marketRef) return;
+    const suggestion = suggestParamsFromAtr(
+      marketRef.atr_14_pct,
+      marketRef.atr_50_pct,
+    );
+    if (suggestion) {
+      updateField(suggestion);
     }
   };
 
@@ -173,22 +161,21 @@ export function UpsertHoldingModal({
     }
 
     const baseRatio = pctInputToRatio(form.base_ratio_pct);
-    if (!baseRatio) {
-      setError("請輸入有效的底倉比例（base_ratio）");
-      return;
-    }
+    const gridStepPct = pctInputToRatio(form.grid_step_pct_input);
+    const trailBufferPct = pctInputToRatio(form.trail_buffer_pct_input);
+    const stopLimitSlippagePct = pctInputToRatio(
+      form.stop_limit_slippage_pct_input,
+    );
+    const maxDepthPct = pctInputToRatio(form.max_depth_pct_input);
 
-    const hasAtr14 = form.atr_14_pct_input.trim() !== "";
-    const hasAtr50 = form.atr_50_pct_input.trim() !== "";
-    if (hasAtr14 !== hasAtr50) {
-      setError("ATR14% 與 ATR50% 必須同時填寫或同時留空");
-      return;
-    }
-
-    const atr14 = hasAtr14 ? pctInputToRatio(form.atr_14_pct_input) : null;
-    const atr50 = hasAtr50 ? pctInputToRatio(form.atr_50_pct_input) : null;
-    if (hasAtr14 && (!atr14 || !atr50)) {
-      setError("請輸入有效的 ATR14% 與 ATR50% 數值");
+    if (
+      !baseRatio ||
+      !gridStepPct ||
+      !trailBufferPct ||
+      !stopLimitSlippagePct ||
+      !maxDepthPct
+    ) {
+      setError("請輸入有效的底倉比例與各項接刀百分比參數");
       return;
     }
 
@@ -216,14 +203,10 @@ export function UpsertHoldingModal({
         budget: form.budget.trim(),
         initial_price: form.initial_price.trim(),
         base_ratio: baseRatio,
-        grid_step_atr_mult: form.grid_step_atr_mult.trim(),
-        trail_buffer_atr_mult: form.trail_buffer_atr_mult.trim(),
-        stop_limit_slippage_atr_mult: form.stop_limit_slippage_atr_mult.trim(),
-        take_profit_atr_mult: form.take_profit_atr_mult.trim(),
-        max_depth_atr_mult: form.max_depth_atr_mult.trim(),
-        realized_profit: form.realized_profit.trim() || "0",
-        realized_fees: form.realized_fees.trim() || "0",
-        base_profit_pool: form.base_profit_pool.trim() || "0",
+        grid_step_pct: gridStepPct,
+        trail_buffer_pct: trailBufferPct,
+        stop_limit_slippage_pct: stopLimitSlippagePct,
+        max_depth_pct: maxDepthPct,
         fee_preset: form.fee_preset,
         ...(form.fee_preset !== "zero"
           ? {
@@ -233,10 +216,6 @@ export function UpsertHoldingModal({
               fee_max_pct: feeMaxPct,
             }
           : {}),
-        atr_14_pct: atr14,
-        atr_50_pct: atr50,
-        atr_source: atr14 && atr50 ? (form.atr_source ?? "manual") : null,
-        atr_date: atr14 && atr50 ? form.atr_date : null,
       });
       onSaved(saved, mode === "create");
     } catch (err) {
@@ -268,12 +247,12 @@ export function UpsertHoldingModal({
             >
               {mode === "create"
                 ? "新增追蹤標的（Create Holding）"
-                : `編輯 ${form.symbol} 策略參數`}
+                : `編輯 ${form.symbol} 接刀參數`}
             </h2>
             <p className="mt-1 text-xs text-slate-500">
               {mode === "create"
-                ? "新建標的若尚無持股，系統將依 initial_base_shares 自動建立初始底倉（base lot）。"
-                : "調整策略參數不會更動既有持股明細（lots），僅更新策略設定與累計獲利參數。"}
+                ? "新建標的若尚無持股，系統將依初始底倉比例自動建立底倉（base lot）。"
+                : "調整策略參數不會更動既有持股明細（lots），僅更新百分比與費率設定。"}
             </p>
           </div>
           <button
@@ -288,7 +267,7 @@ export function UpsertHoldingModal({
         </div>
 
         <form onSubmit={(e) => void handleSubmit(e)} className="mt-4 space-y-4">
-          {/* Symbol + Market Fetch */}
+          {/* Symbol + Optional Market Reference Fetch */}
           <div className="flex flex-wrap items-end gap-2.5">
             <div className="min-w-[160px] flex-1">
               <label
@@ -322,28 +301,37 @@ export function UpsertHoldingModal({
               ) : (
                 <Download className="h-3.5 w-3.5" />
               )}
-              <span>
-                {mode === "create"
-                  ? "抓取最新收盤價與 ATR"
-                  : "同步最新行情 ATR"}
-              </span>
+              <span>查詢參考收盤價 / ATR</span>
             </button>
           </div>
 
-          {marketNotice && (
-            <p className="rounded-lg bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800">
-              {marketNotice}
-            </p>
+          {marketRef && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/80 px-3.5 py-2.5 text-xs text-emerald-900">
+              <span>
+                {marketRef.symbol}（{marketRef.trading_date} 收盤 $
+                {marketRef.close} · 參考 ATR14{" "}
+                {formatPercent(marketRef.atr_14_pct)} / ATR50{" "}
+                {formatPercent(marketRef.atr_50_pct)}）
+              </span>
+              <button
+                type="button"
+                onClick={handleApplyAtrSuggestion}
+                className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700"
+              >
+                <Wand2 className="h-3 w-3" />
+                <span>一鍵帶入建議百分比</span>
+              </button>
+            </div>
           )}
 
-          {/* Core Strategy Params */}
+          {/* Core Capital & Anchor */}
           <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
             <div>
               <label
                 htmlFor="holding-budget"
                 className="block text-xs font-medium text-slate-700"
               >
-                基礎總預算 ($){" "}
+                投入總預算 ($){" "}
                 <span className="font-mono text-[10px] text-slate-400">
                   budget
                 </span>
@@ -385,7 +373,7 @@ export function UpsertHoldingModal({
                 htmlFor="holding-base-ratio"
                 className="block text-xs font-medium text-slate-700"
               >
-                底倉比例 (%){" "}
+                初始底倉比例 (%){" "}
                 <span className="font-mono text-[10px] text-slate-400">
                   base_ratio
                 </span>
@@ -404,80 +392,61 @@ export function UpsertHoldingModal({
             </div>
           </div>
 
-          {/* ATR Multipliers */}
-          <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-5">
+          {/* Direct Percentage Parameters */}
+          <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-4">
             <div>
               <label
                 htmlFor="holding-grid-step"
                 className="block text-xs font-medium text-slate-700"
               >
-                網格間距倍數
+                接刀間隔 (%)
               </label>
               <input
                 id="holding-grid-step"
                 type="number"
                 step="any"
                 required
-                value={form.grid_step_atr_mult}
+                value={form.grid_step_pct_input}
                 onChange={(e) =>
-                  updateField({ grid_step_atr_mult: e.target.value })
+                  updateField({ grid_step_pct_input: e.target.value })
                 }
                 className="tabular-nums mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-sm text-slate-900 focus:border-sky-500 focus:bg-white focus:outline-none"
               />
             </div>
             <div>
               <label
-                htmlFor="holding-trail-mult"
+                htmlFor="holding-trail-pct"
                 className="block text-xs font-medium text-slate-700"
               >
-                追蹤緩衝倍數
+                追蹤反彈 (%)
               </label>
               <input
-                id="holding-trail-mult"
+                id="holding-trail-pct"
                 type="number"
                 step="any"
                 required
-                value={form.trail_buffer_atr_mult}
+                value={form.trail_buffer_pct_input}
                 onChange={(e) =>
-                  updateField({ trail_buffer_atr_mult: e.target.value })
+                  updateField({ trail_buffer_pct_input: e.target.value })
                 }
                 className="tabular-nums mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-sm text-slate-900 focus:border-sky-500 focus:bg-white focus:outline-none"
               />
             </div>
             <div>
               <label
-                htmlFor="holding-stop-limit-mult"
+                htmlFor="holding-slippage-pct"
                 className="block text-xs font-medium text-slate-700"
               >
-                限價滑點倍數
+                止損限價滑點 (%)
               </label>
               <input
-                id="holding-stop-limit-mult"
+                id="holding-slippage-pct"
                 type="number"
                 step="any"
                 required
-                value={form.stop_limit_slippage_atr_mult}
+                value={form.stop_limit_slippage_pct_input}
                 onChange={(e) =>
-                  updateField({ stop_limit_slippage_atr_mult: e.target.value })
-                }
-                className="tabular-nums mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-sm text-slate-900 focus:border-sky-500 focus:bg-white focus:outline-none"
-              />
-            </div>
-            <div>
-              <label
-                htmlFor="holding-tp-mult"
-                className="block text-xs font-medium text-slate-700"
-              >
-                停利間距倍數
-              </label>
-              <input
-                id="holding-tp-mult"
-                type="number"
-                step="any"
-                required
-                value={form.take_profit_atr_mult}
-                onChange={(e) =>
-                  updateField({ take_profit_atr_mult: e.target.value })
+                  updateField({ stop_limit_slippage_pct_input: e.target.value })
                 }
                 className="tabular-nums mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-sm text-slate-900 focus:border-sky-500 focus:bg-white focus:outline-none"
               />
@@ -487,121 +456,16 @@ export function UpsertHoldingModal({
                 htmlFor="holding-max-depth"
                 className="block text-xs font-medium text-slate-700"
               >
-                最大深度倍數
+                最大接刀深度 (%)
               </label>
               <input
                 id="holding-max-depth"
                 type="number"
                 step="any"
                 required
-                value={form.max_depth_atr_mult}
+                value={form.max_depth_pct_input}
                 onChange={(e) =>
-                  updateField({ max_depth_atr_mult: e.target.value })
-                }
-                className="tabular-nums mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-sm text-slate-900 focus:border-sky-500 focus:bg-white focus:outline-none"
-              />
-            </div>
-          </div>
-
-          {/* Profit Pools & Optional ATR */}
-          <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-5">
-            <div>
-              <label
-                htmlFor="holding-realized"
-                className="block text-xs font-medium text-slate-700"
-              >
-                累計毛利 ($)
-              </label>
-              <input
-                id="holding-realized"
-                type="number"
-                step="0.01"
-                value={form.realized_profit}
-                onChange={(e) =>
-                  updateField({ realized_profit: e.target.value })
-                }
-                className="tabular-nums mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-sm text-slate-900 focus:border-sky-500 focus:bg-white focus:outline-none"
-              />
-            </div>
-            <div>
-              <label
-                htmlFor="holding-realized-fees"
-                className="block text-xs font-medium text-slate-700"
-              >
-                已結算費用 ($)
-              </label>
-              <input
-                id="holding-realized-fees"
-                type="number"
-                step="0.01"
-                min="0"
-                value={form.realized_fees}
-                onChange={(e) =>
-                  updateField({ realized_fees: e.target.value })
-                }
-                className="tabular-nums mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-sm text-slate-900 focus:border-sky-500 focus:bg-white focus:outline-none"
-              />
-            </div>
-            <div>
-              <label
-                htmlFor="holding-pool"
-                className="block text-xs font-medium text-slate-700"
-              >
-                底倉獲利池 ($)
-              </label>
-              <input
-                id="holding-pool"
-                type="number"
-                step="0.01"
-                value={form.base_profit_pool}
-                onChange={(e) =>
-                  updateField({ base_profit_pool: e.target.value })
-                }
-                className="tabular-nums mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-sm text-slate-900 focus:border-sky-500 focus:bg-white focus:outline-none"
-              />
-            </div>
-            <div>
-              <label
-                htmlFor="holding-atr14"
-                className="block text-xs font-medium text-slate-700"
-              >
-                ATR14%（選填）
-              </label>
-              <input
-                id="holding-atr14"
-                type="number"
-                step="any"
-                placeholder="如 1.85"
-                value={form.atr_14_pct_input}
-                onChange={(e) =>
-                  updateField({
-                    atr_14_pct_input: e.target.value,
-                    atr_source: "manual",
-                    atr_date: null,
-                  })
-                }
-                className="tabular-nums mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-sm text-slate-900 focus:border-sky-500 focus:bg-white focus:outline-none"
-              />
-            </div>
-            <div>
-              <label
-                htmlFor="holding-atr50"
-                className="block text-xs font-medium text-slate-700"
-              >
-                ATR50%（選填）
-              </label>
-              <input
-                id="holding-atr50"
-                type="number"
-                step="any"
-                placeholder="如 1.72"
-                value={form.atr_50_pct_input}
-                onChange={(e) =>
-                  updateField({
-                    atr_50_pct_input: e.target.value,
-                    atr_source: "manual",
-                    atr_date: null,
-                  })
+                  updateField({ max_depth_pct_input: e.target.value })
                 }
                 className="tabular-nums mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-sm text-slate-900 focus:border-sky-500 focus:bg-white focus:outline-none"
               />
@@ -615,7 +479,7 @@ export function UpsertHoldingModal({
                 htmlFor="holding-fee-preset"
                 className="text-xs font-semibold text-slate-800"
               >
-                券商手續費方案（Fee Schedule）
+                買入手續費方案（Fee Schedule）
               </label>
               <span className="text-[11px] text-slate-500">
                 {FEE_PRESET_MAP[form.fee_preset].description}

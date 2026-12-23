@@ -4,6 +4,7 @@ import {
   Download,
   Search,
   Sparkles,
+  Wand2,
 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import type { MarketDataResponse } from "../../types/api";
@@ -17,6 +18,7 @@ export interface SymbolMarketBarProps {
   marketError: string | null;
   onSelectSavedSymbol: (symbol: string) => void;
   onLookupSymbol: (symbol: string) => void;
+  onApplyAtrSuggestion: (atr14Pct: string, atr50Pct: string) => void;
 }
 
 export function SymbolMarketBar({
@@ -27,6 +29,7 @@ export function SymbolMarketBar({
   marketError,
   onSelectSavedSymbol,
   onLookupSymbol,
+  onApplyAtrSuggestion,
 }: SymbolMarketBarProps) {
   const [inputSymbol, setInputSymbol] = useState(activeSymbol);
   const [lastSyncedSymbol, setLastSyncedSymbol] = useState(activeSymbol);
@@ -63,7 +66,7 @@ export function SymbolMarketBar({
           <div className="flex flex-wrap gap-1.5">
             {savedSymbols.length === 0 ? (
               <span className="text-xs text-slate-400">
-                尚無已儲存標的，可直接輸入美股代號試算
+                尚無已儲存標的，可直接輸入美股代號與百分比參數試算
               </span>
             ) : (
               savedSymbols.map((sym) => {
@@ -87,7 +90,7 @@ export function SymbolMarketBar({
           </div>
         </div>
 
-        {/* Ticker Search & Market Fetch */}
+        {/* Ticker Search & Optional Market Reference Fetch */}
         <form
           onSubmit={handleSubmit}
           className="flex flex-wrap items-center gap-2"
@@ -112,12 +115,12 @@ export function SymbolMarketBar({
             <Download
               className={`h-4 w-4 ${marketLoading ? "animate-bounce" : ""}`}
             />
-            <span>{marketLoading ? "抓取中…" : "抓取行情與 ATR"}</span>
+            <span>{marketLoading ? "抓取中…" : "查詢參考行情 / ATR"}</span>
           </button>
         </form>
       </div>
 
-      {/* Market Snapshot Status Bar */}
+      {/* Optional Read-only Market & ATR Reference Bar */}
       {marketData && (
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-slate-50/80 px-4 py-2.5 text-xs">
           <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
@@ -137,20 +140,35 @@ export function SymbolMarketBar({
               </strong>
             </span>
             <span className="text-slate-600">
-              ATR14%：
+              參考 ATR14%：
               <strong className="tabular-nums font-mono font-semibold text-sky-700">
                 {formatPercent(marketData.atr_14_pct)}
               </strong>
             </span>
             <span className="text-slate-600">
-              ATR50%：
+              參考 ATR50%：
               <strong className="tabular-nums font-mono font-semibold text-indigo-700">
                 {formatPercent(marketData.atr_50_pct)}
               </strong>
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                onApplyAtrSuggestion(
+                  marketData.atr_14_pct,
+                  marketData.atr_50_pct,
+                )
+              }
+              title="依參考 ATR14% / ATR50% 一鍵帶入建議的接刀間隔、追蹤反彈、滑點緩衝與 10 層深度"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-800 transition-colors hover:bg-indigo-100"
+            >
+              <Wand2 className="h-3.5 w-3.5" />
+              <span>依 ATR 一鍵帶入建議值</span>
+            </button>
+
             {hasFallbackWarning ? (
               <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
                 <Sparkles className="h-3 w-3" />
