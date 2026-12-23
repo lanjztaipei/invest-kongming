@@ -41,16 +41,65 @@ function Wait-HttpReady {
     return $false
 }
 
+function Test-DockerReady {
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $null = docker info 2>&1
+        return ($LASTEXITCODE -eq 0)
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+}
+
+function Ensure-DockerRunning {
+    param([int]$TimeoutSeconds = 120)
+
+    if (Test-DockerReady) {
+        return
+    }
+
+    $candidates = @(
+        (Join-Path $env:ProgramFiles "Docker\Docker\Docker Desktop.exe"),
+        (Join-Path $env:LOCALAPPDATA "Docker\Docker Desktop.exe")
+    ) | Where-Object { $_ -and (Test-Path $_) }
+
+    $dockerDesktopExe = $candidates | Select-Object -First 1
+    if (-not $dockerDesktopExe) {
+        throw "Docker daemon is not running and Docker Desktop.exe was not found. Please start Docker Desktop manually and try again."
+    }
+
+    if (-not (Get-Process -Name "Docker Desktop" -ErrorAction SilentlyContinue)) {
+        Write-Host "[dev] Docker daemon is not running. Launching Docker Desktop..." -ForegroundColor Yellow
+        Start-Process -FilePath $dockerDesktopExe
+    } else {
+        Write-Host "[dev] Docker Desktop is starting. Waiting for Docker daemon..." -ForegroundColor Yellow
+    }
+
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    $elapsed = 0
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Seconds 2
+        $elapsed += 2
+        if (Test-DockerReady) {
+            Write-Host "[dev] Docker daemon is ready (${elapsed}s)." -ForegroundColor Green
+            return
+        }
+        if ($elapsed % 10 -eq 0) {
+            Write-Host "[dev] Still waiting for Docker daemon (${elapsed}s/${TimeoutSeconds}s)..." -ForegroundColor DarkYellow
+        }
+    }
+
+    throw "Timed out waiting for Docker Desktop daemon to become ready (${TimeoutSeconds}s). Please check Docker Desktop and try again."
+}
+
 Write-Host "[dev] Checking required tools (docker, uv, npm)..." -ForegroundColor Cyan
 Require-Command "docker"
 Require-Command "uv"
 Require-Command "npm"
 
 Write-Host "[dev] Checking Docker daemon..." -ForegroundColor Cyan
-$null = docker info 2>&1
-if ($LASTEXITCODE -ne 0) {
-    throw "Docker daemon is not running. Please start Docker Desktop and try again."
-}
+Ensure-DockerRunning -TimeoutSeconds 120
 
 Write-Host "[dev] Ensuring PostgreSQL container '$PgContainerName' is running..." -ForegroundColor Cyan
 $containerInfo = docker ps -a --filter "name=^/$PgContainerName$" --format "{{.Names}}|{{.State}}"
