@@ -141,6 +141,24 @@
   - 送單須附 `idempotency_key`，透過 `order_submissions` 複合主鍵 `(session_id, idempotency_key)` 確保原子防重複送單；相同訂單集合重送回傳 `idempotent_replay = true`，不同組合誤用回 `409 IDEMPOTENCY_CONFLICT`。
   - `simulate-fill` 與 `simulate-cancel` 僅限 `demo` 模式啟用。
 
+### 4.1 IBKR TWS BasketTrader `.csv` 離線匯出（`backend/app/core/tws_basket_csv.py`）
+
+- **端點與輸入來源（`POST /api/v1/orders/export-tws-csv`）**：
+  - 接受二選一輸入（互斥且不得同時為空）：無狀態候選買單陣列 `orders`（可直接由前端試算頁匯出，無須寫入資料庫）或當前 Session 已儲存之待審訂單清單 `order_ids`（跨 Session 查無一律回 `404 NOT_FOUND`）。
+  - 選填參數：`time_in_force`（`GTC | DAY`，預設 `GTC`）、`account`（IBKR 帳號代碼，符合 `^[A-Za-z0-9._-]{1,32}$`；未填或空白時省略 `Account` 欄位）、`reference_price`（參考市價，供計算虛設母單安全價位；省略時自動取該筆訂單相關價位最大值）。
+- **固定欄位與順序（18 欄，指定 `account` 時附加第 19 欄 `Account`）**：
+  `Action,Quantity,Symbol,SecType,Exchange,Currency,TimeInForce,OrderType,LmtPrice,AuxPrice,StopPrice,AdjOrderType,AdjStopPrice,AdjStopLmtPrice,TriggerPrice,AdjTrailingAmt,AdjustableTrailingUnit,Rth[,Account]`
+- **單別轉譯與虛設母單價位規則**：
+  - `LMT`（底倉限價單，`initial_base`）：`OrderType=LMT`、`LmtPrice=<limit_price>`，其餘止損／調整欄位留空，`Rth=TRUE`。
+  - 純 `STP LMT`（`trail_pct` 為空或 `0`）：`OrderType=STP LMT`、`LmtPrice=<limit_price>`、`AuxPrice=<stop_price>`、`StopPrice=<stop_price>`，調整欄位留空，`Rth=TRUE`。
+  - **可調整止損追蹤買單（`future_grid_buy`，`order_type=STP_LMT` 且 `trail_pct > 0`）**：
+    - `OrderType=STP LMT`、`AdjOrderType=TRAIL LIMIT`、`AdjStopPrice=<stop_price>`（對齊 `buy_max_price`）、`AdjStopLmtPrice=<limit_price>`（對齊 `buy_stop_limit_price`）、`TriggerPrice=<trigger_price>`（對齊 `buy_trigger_price`）、`AdjTrailingAmt=<trail_pct × 100>`（百分比數值，例如 `0.0075` 輸出為 `0.75`）、`AdjustableTrailingUnit=%`、`Rth=TRUE`。
+    - **動態虛設母單價位**：取 `base_price = max(reference_price, trigger_price, stop_price, limit_price)`，設定 `dummy_stop = round_price(base_price × 1.50)`（`AuxPrice` 與 `StopPrice`）、`dummy_limit = round_price(dummy_stop × 1.01)`（`LmtPrice`，若捨入後未大於 `dummy_stop` 則補 `+0.01`）；確保未觸發前遠高於現行市價不誤成交，同時落在 TWS 預設 +100% 價格防呆上限內。
+- **格式與安全防護**：
+  - 編碼為 **UTF-8 無 BOM**、純逗號分隔無多餘空白、固定 LF（`\n`）換行；所有 `Decimal` 價格與百分比以 `format(normalized, "f")` 輸出（嚴禁科學記號）。
+  - 內建 **CSV Formula Injection 防護**：所有文字儲存格於寫出前檢查是否以 `=`、`+`、`-`、`@` 開頭或含 `\t`、`\r`、`\n`、`\x00`，違規一律拒絕並回傳 `422 VALIDATION_ERROR`。
+  - 回應標頭包含 `Content-Type: text/csv; charset=utf-8`、`Content-Disposition: attachment; filename="kongming-basket-{SYMBOL|MULTI}-{YYYYMMDD}.csv"`（非 `[A-Z0-9-]` 字元轉為 `_`）與 `X-Row-Count`，並於 CORS `expose_headers` 顯式開放供前端讀取。
+
 ---
 
 ## 5. FastAPI 路由總覽
@@ -170,6 +188,7 @@
 | `POST` | `/api/v1/orders/{order_id}/reject` | 人工退回或拒單並記錄 `rejection_reason` |
 | `POST` | `/api/v1/orders/{order_id}/simulate-fill` | `demo` 模式專用：模擬已送出買單成交（支援選填 `actual_fee`） |
 | `POST` | `/api/v1/orders/{order_id}/simulate-cancel` | `demo` 模式專用：模擬已送出買單撤單 |
+| `POST` | `/api/v1/orders/export-tws-csv` | 離線產出 IBKR TWS BasketTrader `.csv`（支援無狀態 `orders` 草稿或當前 Session `order_ids`） |
 
 ---
 
@@ -200,3 +219,6 @@
     1. **手輸百分比為主、ATR 退居參考（做法 B）**：`StrategyInput`、`CalculatorComputeRequest` 與 PostgreSQL `holdings`（Alembic `0004_simplify_buy_only_strategy`）改為直接輸入與儲存 `grid_step_pct`、`trail_buffer_pct`、`stop_limit_slippage_pct`、`max_depth_pct`；總網格層數採**複利對數取整** `max(1, ⌊ln(1 − max_depth_pct) / ln(1 − grid_step_pct)⌋)` 使實際複利覆蓋跌幅緊貼 `max_depth_pct`；`/api/v1/market/{symbol}` 退居選用唯讀參考，前端提供「依 ATR 一鍵帶入建議值」。
     2. **統一正規交易時段（`Rth=TRUE`）**：移除 `outside_rth` 欄位、警告與 UI 開關，對齊 IBKR 可調整止損追蹤單之真實執行規則；`calendar.py` 維持 20:00 ET 收盤切點以確保行情資料穩定。
     3. **聚焦純粹接刀買入**：保留買入手續費方案（`fee_preset`、`buy_fee`、`estimated_buy_fee`、`effective_budget = budget − open_buy_fees`）與持股 Lots CRUD；移除父子單關聯（`order_group_id`、`parent_order_id`、`reverse_buy`、`reverse_sell`）、停利試算、`realized_profit` / `realized_fees` / `base_profit_pool`、費損警示、`settlement_records` 資料表與 `/settlements` / `/settle` 路由；訂單模型精簡為純 `BUY` 獨立委託（`LMT` / `STP_LMT`、`initial_base` / `future_grid_buy`）。
+- **2026-12-23（Milestone 4 — Phase 4.2）改採純離線 IBKR TWS BasketTrader `.csv` 匯出取代 Socket API 下單**：
+  - **背景**：每日盤後一次的掛單頻率無需常駐連通本機 TWS Socket API；直接由系統產出標準 TWS BasketTrader `.csv` 並由使用者手動匯入與傳遞，可徹底消除 `ib_async` 依賴、本機 Socket 暴露與憑證管理風險，且雲端 Demo 與自架版共用同一套流程。
+  - **決定**：新增純函式模組 `backend/app/core/tws_basket_csv.py` 與端點 `POST /api/v1/orders/export-tws-csv`，支援無狀態試算草稿與 Session 隔離佇列 `order_ids` 兩種匯出路徑；可調整止損追蹤買單自動以 `+50% / +1%` 規則計算虛設母單 `STP LMT` 價位（安全低於 TWS +100% 價格上限）並完整填入 5 個調整欄位與 `Rth=TRUE`，強制 UTF-8 無 BOM、無科學記號與 CSV Formula Injection 防護。

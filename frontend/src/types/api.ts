@@ -24,6 +24,7 @@ export type FeePreset =
 export type OrderSide = "BUY";
 export type OrderType = "LMT" | "STP_LMT";
 export type OrderSourceKind = "initial_base" | "future_grid_buy";
+export type TimeInForce = "GTC" | "DAY";
 export type OrderStatus =
   | "draft"
   | "pending_review"
@@ -339,4 +340,18 @@ export interface SubmitOrdersResponse {
   idempotency_key: string;
   idempotent_replay: boolean;
   orders: OrderResponse[];
+}
+
+export interface ExportTwsCsvRequest {
+  orders?: OrderDraftRequest[];
+  order_ids?: string[];
+  reference_price?: DecimalString | null;
+  time_in_force?: TimeInForce;
+  account?: string | null;
+}
+
+export interface ExportTwsCsvResult {
+  filename: string;
+  csvText: string;
+  rowCount: number;
 }

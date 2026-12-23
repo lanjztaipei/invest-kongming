@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 
 from app.brokers.base import (
     BrokerAdapter,
@@ -13,14 +13,18 @@ from app.brokers.base import (
     OrderPreview,
     OrderStatus,
     StoredOrder,
+    validate_draft_batch,
 )
 from app.config import Settings
 from app.core.decimal_utils import ZERO, fmt_price, fmt_ratio
-from app.core.errors import ForbiddenError
-from app.dependencies import get_broker_adapter, get_settings
+from app.core.errors import ForbiddenError, ValidationError
+from app.core.tws_basket_csv import TwsBasketOrderInput, render_tws_basket_csv
+from app.dependencies import get_broker_adapter, get_clock, get_settings
+from app.providers.base import Clock
 from app.schemas.common import WarningSchema
 from app.schemas.orders import (
     BrokerHealthResponse,
+    ExportTwsCsvRequest,
     OrderDraftRequest,
     OrderIdsRequest,
     OrderPreviewItemSchema,
@@ -175,6 +179,75 @@ async def submit_orders(
         idempotency_key=result.idempotency_key,
         idempotent_replay=result.idempotent_replay,
         orders=[_to_order_response(item) for item in result.orders],
+    )
+
+
+@router.post("/export-tws-csv")
+async def export_tws_basket_csv(
+    payload: ExportTwsCsvRequest,
+    clock: Clock = Depends(get_clock),
+    broker: BrokerAdapter = Depends(get_broker_adapter),
+) -> Response:
+    has_orders = payload.orders is not None
+    has_ids = payload.order_ids is not None
+    if has_orders == has_ids:
+        raise ValidationError("請擇一提供 orders 或 order_ids 以匯出 TWS Basket CSV")
+
+    csv_inputs: list[TwsBasketOrderInput] = []
+    if payload.orders is not None:
+        normalized = validate_draft_batch([_to_order_draft(item) for item in payload.orders])
+        for item in normalized:
+            csv_inputs.append(
+                TwsBasketOrderInput(
+                    symbol=item.symbol,
+                    order_type=item.order_type,
+                    shares=item.shares,
+                    trigger_price=item.trigger_price,
+                    stop_price=item.stop_price,
+                    limit_price=item.limit_price,
+                    trail_pct=item.trail_pct,
+                )
+            )
+    else:
+        assert payload.order_ids is not None
+        if not payload.order_ids:
+            raise ValidationError("order_ids 不可為空")
+        seen_ids: set[str] = set()
+        for raw_id in payload.order_ids:
+            oid = raw_id.strip()
+            if not oid:
+                raise ValidationError("order_ids 不可包含空字串")
+            if oid in seen_ids:
+                raise ValidationError(f"order_ids 包含重複編號：{oid}")
+            seen_ids.add(oid)
+            stored = await broker.get_order(oid)
+            csv_inputs.append(
+                TwsBasketOrderInput(
+                    symbol=stored.symbol,
+                    order_type=stored.order_type,
+                    shares=stored.shares,
+                    trigger_price=stored.trigger_price,
+                    stop_price=stored.stop_price,
+                    limit_price=stored.limit_price,
+                    trail_pct=stored.trail_pct,
+                )
+            )
+
+    rendered = render_tws_basket_csv(
+        csv_inputs,
+        export_date=clock.now().date(),
+        time_in_force=payload.time_in_force,
+        reference_price=payload.reference_price,
+        account=payload.account,
+    )
+    return Response(
+        content=rendered.csv_text.encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{rendered.filename}"',
+            "Cache-Control": "no-store",
+            "X-Row-Count": str(rendered.row_count),
+        },
     )
 
 

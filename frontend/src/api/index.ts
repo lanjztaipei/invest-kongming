@@ -13,10 +13,12 @@ export { fetchCachedMarketData, fetchMarketData } from "./market";
 export { fetchAppMeta, fetchHealth, resetDemoSession } from "./meta";
 export {
   cancelOrder,
+  exportTwsBasketCsv,
   fetchBrokerHealth,
   fetchOrder,
   listOrders,
   markOrdersPendingReview,
+  parseCsvFilename,
   previewOrders,
   queueOrders,
   rejectOrder,

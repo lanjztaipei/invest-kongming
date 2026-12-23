@@ -3,6 +3,7 @@ import {
   Calculator,
   CheckCircle2,
   ClipboardCheck,
+  Download,
   Filter,
   Loader2,
   RefreshCw,
@@ -21,6 +22,7 @@ import {
 import { OrderDetailDrawer } from "../components/orders/OrderDetailDrawer";
 import { OrderGroupList } from "../components/orders/OrderGroupList";
 import { SubmitConfirmModal } from "../components/orders/SubmitConfirmModal";
+import { TwsExportModal } from "../components/orders/TwsExportModal";
 import { useApp } from "../context/useApp";
 import type {
   BrokerHealthResponse,
@@ -66,6 +68,7 @@ export function OrdersPage() {
   const [submitModalOrders, setSubmitModalOrders] = useState<OrderResponse[]>(
     [],
   );
+  const [exportOrderIds, setExportOrderIds] = useState<string[]>([]);
   const [detailState, setDetailState] = useState<{
     orderId: string | null;
     focus: "overview" | "reject" | "simulate_fill";
@@ -427,6 +430,16 @@ export function OrdersPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={selectedOrderIds.size === 0}
+              onClick={() => setExportOrderIds(Array.from(selectedOrderIds))}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>匯出 TWS .csv ({selectedOrderIds.size})</span>
+            </button>
+
             {selectedDraftIds.length > 0 && (
               <button
                 type="button"
@@ -516,6 +529,21 @@ export function OrdersPage() {
           }
         />
       )}
+
+      {/* TWS Basket CSV Export Modal */}
+      <TwsExportModal
+        open={exportOrderIds.length > 0}
+        orderIds={exportOrderIds}
+        orderCount={exportOrderIds.length}
+        onExported={(filename, rowCount) => {
+          notify(
+            "success",
+            `已下載 ${filename}`,
+            `共匯出 ${rowCount} 筆買單，請於 IBKR TWS BasketTrader 匯入並逐筆核對後再手動傳遞。`,
+          );
+        }}
+        onClose={() => setExportOrderIds([])}
+      />
 
       {/* Submit Confirm Modal */}
       <SubmitConfirmModal

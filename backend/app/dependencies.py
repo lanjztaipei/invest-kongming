@@ -24,6 +24,10 @@ def get_settings(request: Request) -> Settings:
     return cast(Settings, request.app.state.settings)
 
 
+def get_clock(request: Request) -> Clock:
+    return cast(Clock, request.app.state.clock)
+
+
 def get_market_provider(request: Request) -> MarketDataService:
     return cast(MarketDataService, request.app.state.market_provider)
 

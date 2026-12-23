@@ -13,6 +13,7 @@ from app.brokers.base import (
     OrderType,
     QueueInitialStatus,
 )
+from app.core.tws_basket_csv import TimeInForce
 from app.schemas.common import DecimalInput, StrictIntInput, WarningSchema
 
 
@@ -127,3 +128,11 @@ class SubmitOrdersResponse(BaseModel):
     idempotency_key: str
     idempotent_replay: bool
     orders: list[OrderResponse]
+
+
+class ExportTwsCsvRequest(BaseModel):
+    orders: list[OrderDraftRequest] | None = None
+    order_ids: list[str] | None = None
+    reference_price: DecimalInput | None = None
+    time_in_force: TimeInForce = "GTC"
+    account: str | None = None
