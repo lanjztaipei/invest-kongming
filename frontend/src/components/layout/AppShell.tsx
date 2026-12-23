@@ -48,7 +48,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       <footer className="border-t border-slate-200/80 bg-white">
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs text-slate-500 sm:px-6 lg:px-8">
-          <span>Invest Kongming（孔明）· Volatility-Adaptive Grid (VAG Grid)</span>
+          <span>Invest Kongming（孔明）· Buy-Only Percentage Grid</span>
           <span>
             每日建議維護作業視窗：20:00–21:00 ET（台灣冬令 09:00–10:00 / 夏令 08:00–09:00）
           </span>

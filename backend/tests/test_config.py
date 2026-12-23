@@ -36,8 +36,6 @@ _SETTINGS_ENV_KEYS = (
     "KONGMING_DEMO_MAX_SYMBOLS_PER_SESSION",
     "DEMO_MAX_LOTS_PER_SYMBOL",
     "KONGMING_DEMO_MAX_LOTS_PER_SYMBOL",
-    "DEMO_MAX_ORDERS_PER_SESSION",
-    "KONGMING_DEMO_MAX_ORDERS_PER_SESSION",
     "RATE_LIMIT_ENABLED",
     "KONGMING_RATE_LIMIT_ENABLED",
     "RATE_LIMIT_WINDOW_SECONDS",
@@ -80,7 +78,6 @@ def test_settings_defaults_without_env_file(clean_settings_env: None) -> None:
     assert cfg.demo_max_active_sessions == 500
     assert cfg.demo_max_symbols_per_session == 20
     assert cfg.demo_max_lots_per_symbol == 100
-    assert cfg.demo_max_orders_per_session == 200
     assert cfg.rate_limit_enabled is True
     assert cfg.rate_limit_window_seconds == 60
     assert cfg.rate_limit_api_per_window == 120
@@ -176,7 +173,6 @@ def test_settings_is_immutable(clean_settings_env: None) -> None:
         ("DEMO_MAX_ACTIVE_SESSIONS", "0"),
         ("DEMO_MAX_SYMBOLS_PER_SESSION", "0"),
         ("DEMO_MAX_LOTS_PER_SYMBOL", "0"),
-        ("DEMO_MAX_ORDERS_PER_SESSION", "0"),
         ("RATE_LIMIT_WINDOW_SECONDS", "0"),
         ("RATE_LIMIT_API_PER_WINDOW", "0"),
         ("RATE_LIMIT_DEMO_SESSION_PER_WINDOW", "0"),
@@ -282,7 +278,6 @@ def test_settings_rate_limit_and_demo_quota_aliases(
     monkeypatch.setenv("KONGMING_DEMO_MAX_ACTIVE_SESSIONS", "100")
     monkeypatch.setenv("KONGMING_DEMO_MAX_SYMBOLS_PER_SESSION", "10")
     monkeypatch.setenv("KONGMING_DEMO_MAX_LOTS_PER_SYMBOL", "50")
-    monkeypatch.setenv("KONGMING_DEMO_MAX_ORDERS_PER_SESSION", "80")
 
     cfg = Settings.from_env(env_file=None)
     assert cfg.rate_limit_enabled is False
@@ -295,7 +290,6 @@ def test_settings_rate_limit_and_demo_quota_aliases(
     assert cfg.demo_max_active_sessions == 100
     assert cfg.demo_max_symbols_per_session == 10
     assert cfg.demo_max_lots_per_symbol == 50
-    assert cfg.demo_max_orders_per_session == 80
 
 
 def test_settings_static_dir_parsing_and_alias(

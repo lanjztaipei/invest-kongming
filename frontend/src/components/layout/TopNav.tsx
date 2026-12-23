@@ -1,10 +1,4 @@
-import {
-  Briefcase,
-  Calculator,
-  ClipboardCheck,
-  Compass,
-  RotateCcw,
-} from "lucide-react";
+import { Briefcase, Calculator, Compass, RotateCcw } from "lucide-react";
 import { useState } from "react";
 import type { NavTab } from "../../context/appContextDef";
 import { useApp } from "../../context/useApp";
@@ -20,12 +14,6 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { id: "calculator", label: "策略試算", enLabel: "Calculator", Icon: Calculator },
   { id: "holdings", label: "持股管理", enLabel: "Holdings", Icon: Briefcase },
-  {
-    id: "orders",
-    label: "下單審查佇列",
-    enLabel: "Order Queue",
-    Icon: ClipboardCheck,
-  },
 ];
 
 export function TopNav() {
@@ -33,8 +21,6 @@ export function TopNav() {
     activeTab,
     setActiveTab,
     meta,
-    brokerHealth,
-    pendingOrdersCount,
     resettingDemo,
     handleDemoReset,
   } = useApp();
@@ -45,8 +31,8 @@ export function TopNav() {
     meta === null
       ? "Connecting…"
       : isDemo
-        ? "Cloud Demo (Mock)"
-        : "Self-Hosted (Local)";
+        ? "Cloud Demo"
+        : "Self-Hosted";
 
   const modeBadgeClass =
     meta === null
@@ -60,9 +46,7 @@ export function TopNav() {
       ? "bg-slate-400"
       : isDemo
         ? "bg-sky-500"
-        : brokerHealth?.connected
-          ? "bg-emerald-500"
-          : "bg-amber-500";
+        : "bg-emerald-500";
 
   const onConfirmReset = async () => {
     const ok = await handleDemoReset();
@@ -90,7 +74,7 @@ export function TopNav() {
                 </span>
               </div>
               <p className="text-[11px] font-medium text-slate-500">
-                VAG Grid Decision &amp; Order Review Desk
+                Buy-Only Percentage Grid &amp; TWS Basket Export
               </p>
             </div>
           </div>
@@ -117,11 +101,6 @@ export function TopNav() {
                     className={`h-4 w-4 ${isActive ? "text-sky-600" : "text-slate-400"}`}
                   />
                   <span>{label}</span>
-                  {id === "orders" && pendingOrdersCount > 0 && (
-                    <span className="tabular-nums rounded-full bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800">
-                      {pendingOrdersCount}
-                    </span>
-                  )}
                 </button>
               );
             })}
@@ -130,7 +109,11 @@ export function TopNav() {
           {/* Runtime Mode Badge & Demo Reset */}
           <div className="order-2 flex items-center gap-2.5 sm:order-3">
             <span
-              title={brokerHealth?.message ?? "執行模式狀態"}
+              title={
+                isDemo
+                  ? "公開展示模式（獨立工作階段，離線匯出 TWS .csv，不連接券商）"
+                  : "本機自架模式（離線匯出 TWS .csv，不連接券商 API）"
+              }
               className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-semibold ${modeBadgeClass}`}
             >
               <span className={`h-2 w-2 rounded-full ${modeDotClass}`} />
@@ -157,7 +140,7 @@ export function TopNav() {
       <ConfirmDialog
         open={confirmResetOpen}
         title="重置 Demo 範例資料？"
-        description="這將清空您目前工作階段中的所有持股異動與訂單紀錄，並還原為 5 檔預設美股／ETF（AAPL、GOOGL、MSFT、NVDA、GLDM）。其他訪客的資料不受影響。"
+        description="這將清空您目前工作階段中的所有持股異動，並還原為 5 檔預設美股／ETF（AAPL、GOOGL、MSFT、NVDA、GLDM）。其他訪客的資料不受影響。"
         confirmLabel="確認重置"
         cancelLabel="保留現狀"
         tone="warning"

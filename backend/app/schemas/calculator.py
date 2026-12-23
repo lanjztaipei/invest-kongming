@@ -15,6 +15,7 @@ from app.core.strategy import (
     DEFAULT_STOP_LIMIT_SLIPPAGE_PCT,
     DEFAULT_TRAIL_BUFFER_PCT,
 )
+from app.core.tws_basket_csv import OrderType, TimeInForce
 from app.schemas.common import DecimalInput, StrictIntInput, WarningSchema
 
 
@@ -110,3 +111,20 @@ class CalculatorComputeResponse(BaseModel):
     dashboard: StrategyDashboardSchema
     holdings: list[ComputedLotSchema]
     future_grid: list[FutureGridLevelSchema]
+
+
+class TwsExportOrderSchema(BaseModel):
+    symbol: str
+    order_type: OrderType
+    shares: StrictIntInput
+    trigger_price: DecimalInput | None = None
+    stop_price: DecimalInput | None = None
+    limit_price: DecimalInput | None = None
+    trail_pct: DecimalInput | None = None
+
+
+class ExportTwsCsvRequest(BaseModel):
+    orders: list[TwsExportOrderSchema] = Field(min_length=1)
+    reference_price: DecimalInput | None = None
+    time_in_force: TimeInForce = "GTC"
+    account: str | None = None

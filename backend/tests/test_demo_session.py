@@ -15,7 +15,7 @@ from app.core.strategy import (
     validate_core_params,
     validate_lot_fields,
 )
-from app.db.models import DemoSessionModel, HoldingModel, OrderModel, OrderSubmissionModel
+from app.db.models import DemoSessionModel, HoldingModel
 from app.storage.demo_session import (
     DEMO_HOLDING_SEEDS,
     DEMO_SEED_SYMBOLS,
@@ -94,7 +94,6 @@ def test_meta_and_demo_reset_disabled_in_self_hosted_mode(make_client: ClientFac
     assert meta_resp.status_code == 200
     assert meta_resp.json() == {
         "app_mode": "self_hosted",
-        "broker": "mock",
         "demo_reset_enabled": False,
     }
 
@@ -117,7 +116,6 @@ def test_demo_first_visit_auto_seeds_and_sets_httponly_cookie_flags(
     assert meta_resp.status_code == 200
     assert meta_resp.json() == {
         "app_mode": "demo",
-        "broker": "mock",
         "demo_reset_enabled": True,
     }
     assert "set-cookie" not in meta_resp.headers
@@ -264,9 +262,8 @@ def test_demo_expired_or_missing_session_transparently_rebuilds_without_404(
     assert third_sid != rebuilt_sid
 
 
-def test_demo_reset_restores_clean_seeds_and_clears_orders(
+def test_demo_reset_restores_clean_seeds(
     make_client: ClientFactory,
-    db_session_factory: sessionmaker[Session],
 ) -> None:
     visitor_a = make_client(app_mode="demo")
     visitor_b = make_client(app_mode="demo")
@@ -287,47 +284,12 @@ def test_demo_reset_restores_clean_seeds_and_clears_orders(
     )
     assert visitor_b.delete("/api/v1/holdings/MSFT").status_code == 200
 
-    with db_session_factory() as db:
-        db.add(
-            OrderModel(
-                id="00000000-0000-0000-0000-000000009001",
-                session_id=sid_a,
-                symbol="META",
-                side="BUY",
-                order_type="LMT",
-                source_kind="initial_base",
-                shares=5,
-                limit_price=Decimal("500.00"),
-                status="pending_review",
-                idempotency_key="demo-key-1",
-            )
-        )
-        db.add(
-            OrderSubmissionModel(
-                session_id=sid_a,
-                idempotency_key="demo-key-1",
-            )
-        )
-        db.commit()
-
     reset_resp = visitor_a.post("/api/v1/demo/reset")
     assert reset_resp.status_code == 200
     assert reset_resp.json() == {"reset": True, "symbols": list(DEMO_SEED_SYMBOLS)}
     assert visitor_a.cookies.get("kongming_demo_session") == sid_a
     assert visitor_a.get("/api/v1/holdings").json() == {"symbols": list(DEMO_SEED_SYMBOLS)}
     assert len(visitor_a.get("/api/v1/holdings/AAPL").json()["lots"]) == 3
-
-    with db_session_factory() as db:
-        remaining_orders = list(
-            db.scalars(select(OrderModel).where(OrderModel.session_id == sid_a)).all()
-        )
-        remaining_subs = list(
-            db.scalars(
-                select(OrderSubmissionModel).where(OrderSubmissionModel.session_id == sid_a)
-            ).all()
-        )
-        assert remaining_orders == []
-        assert remaining_subs == []
 
     assert visitor_b.get("/api/v1/holdings").json() == {
         "symbols": ["AAPL", "GLDM", "GOOGL", "NVDA"]

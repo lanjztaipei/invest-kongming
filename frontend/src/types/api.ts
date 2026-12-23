@@ -9,8 +9,6 @@
 export type DecimalString = string;
 
 export type AppMode = "demo" | "self_hosted";
-export type BrokerName = "mock";
-export type BrokerMode = "mock";
 
 export type LotType = "base" | "grid";
 export type StrategyMode = "new" | "rebalance";
@@ -21,18 +19,8 @@ export type FeePreset =
   | "percentage"
   | "custom";
 
-export type OrderSide = "BUY";
 export type OrderType = "LMT" | "STP_LMT";
-export type OrderSourceKind = "initial_base" | "future_grid_buy";
 export type TimeInForce = "GTC" | "DAY";
-export type OrderStatus =
-  | "draft"
-  | "pending_review"
-  | "submitted"
-  | "filled"
-  | "cancelled"
-  | "rejected";
-export type QueueInitialStatus = "draft" | "pending_review";
 
 export interface WarningItem {
   code: string;
@@ -50,7 +38,6 @@ export interface HealthResponse {
 
 export interface AppMetaResponse {
   app_mode: AppMode;
-  broker: BrokerName;
   demo_reset_enabled: boolean;
 }
 
@@ -229,122 +216,18 @@ export interface DeleteHoldingResponse {
   symbol: string;
 }
 
-export interface BrokerHealthResponse {
-  broker: BrokerName;
-  connected: boolean;
-  mode: BrokerMode;
-  stage_only: boolean;
-  message: string;
-}
-
-export interface OrderDraftRequest {
+export interface TwsExportOrder {
   symbol: string;
-  side?: OrderSide;
   order_type: OrderType;
-  source_kind: OrderSourceKind;
   shares: number;
   trigger_price?: DecimalString | null;
   stop_price?: DecimalString | null;
   limit_price?: DecimalString | null;
   trail_pct?: DecimalString | null;
-  grid_level?: number | null;
-  estimated_fee?: DecimalString | null;
-}
-
-export interface OrderPreviewRequest {
-  orders: OrderDraftRequest[];
-}
-
-export interface OrderPreviewItem {
-  symbol: string;
-  side: OrderSide;
-  order_type: OrderType;
-  source_kind: OrderSourceKind;
-  grid_level: number | null;
-  shares: number;
-  trigger_price: DecimalString | null;
-  stop_price: DecimalString | null;
-  limit_price: DecimalString | null;
-  trail_pct: DecimalString | null;
-  reference_price: DecimalString;
-  estimated_notional: DecimalString;
-  estimated_fee: DecimalString;
-  warnings: WarningItem[];
-}
-
-export interface OrderPreviewResponse {
-  previews: OrderPreviewItem[];
-  total_estimated_notional: DecimalString;
-  total_estimated_fee: DecimalString;
-}
-
-export interface QueueOrdersRequest {
-  orders: OrderDraftRequest[];
-  initial_status?: QueueInitialStatus;
-}
-
-export interface OrderIdsRequest {
-  order_ids: string[];
-}
-
-export interface SubmitOrdersRequest {
-  order_ids: string[];
-  idempotency_key: string;
-}
-
-export interface RejectOrderRequest {
-  reason: string;
-}
-
-export interface SimulateFillRequest {
-  filled_price?: DecimalString | null;
-  filled_shares?: number | null;
-  actual_fee?: DecimalString | null;
-}
-
-export interface OrderResponse {
-  id: string;
-  broker_name: BrokerName;
-  broker_order_id: string | null;
-  idempotency_key: string | null;
-  symbol: string;
-  side: OrderSide;
-  order_type: OrderType;
-  source_kind: OrderSourceKind;
-  grid_level: number | null;
-  shares: number;
-  trigger_price: DecimalString | null;
-  stop_price: DecimalString | null;
-  limit_price: DecimalString | null;
-  trail_pct: DecimalString | null;
-  estimated_notional: DecimalString | null;
-  estimated_fee: DecimalString | null;
-  status: OrderStatus;
-  filled_price: DecimalString | null;
-  filled_shares: number | null;
-  actual_fee: DecimalString | null;
-  rejection_reason: string | null;
-  created_at: string;
-  reviewed_at: string | null;
-  submitted_at: string | null;
-  filled_at: string | null;
-  cancelled_at: string | null;
-  updated_at: string;
-}
-
-export interface OrdersListResponse {
-  orders: OrderResponse[];
-}
-
-export interface SubmitOrdersResponse {
-  idempotency_key: string;
-  idempotent_replay: boolean;
-  orders: OrderResponse[];
 }
 
 export interface ExportTwsCsvRequest {
-  orders?: OrderDraftRequest[];
-  order_ids?: string[];
+  orders: TwsExportOrder[];
   reference_price?: DecimalString | null;
   time_in_force?: TimeInForce;
   account?: string | null;

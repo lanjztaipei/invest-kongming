@@ -21,8 +21,6 @@ from app.db.models import (
     DemoSessionModel,
     HoldingLotModel,
     HoldingModel,
-    OrderModel,
-    OrderSubmissionModel,
 )
 from app.providers.base import Clock
 from app.storage.holdings_store import DEFAULT_SESSION_ID, LotType
@@ -274,19 +272,11 @@ class SqlAlchemyDemoSessionManager:
         safe_ids = [sid for sid in session_ids if sid != DEFAULT_SESSION_ID]
         if not safe_ids:
             return 0
-        db.execute(
-            delete(OrderSubmissionModel).where(OrderSubmissionModel.session_id.in_(safe_ids))
-        )
-        db.execute(delete(OrderModel).where(OrderModel.session_id.in_(safe_ids)))
         db.execute(delete(HoldingModel).where(HoldingModel.session_id.in_(safe_ids)))
         db.execute(delete(DemoSessionModel).where(DemoSessionModel.session_id.in_(safe_ids)))
         return len(safe_ids)
 
     def _clear_session_data(self, db: Session, session_id: str) -> None:
-        db.execute(
-            delete(OrderSubmissionModel).where(OrderSubmissionModel.session_id == session_id)
-        )
-        db.execute(delete(OrderModel).where(OrderModel.session_id == session_id))
         db.execute(delete(HoldingModel).where(HoldingModel.session_id == session_id))
 
     def _seed_holdings(self, db: Session, session_id: str, now: datetime) -> None:

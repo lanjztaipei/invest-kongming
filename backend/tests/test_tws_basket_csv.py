@@ -306,25 +306,22 @@ def test_csv_injection_and_validation_guards() -> None:
         )
 
 
-def test_export_tws_csv_api_from_drafts_and_from_queued_order_ids(
+def test_export_tws_csv_api_stateless_and_removed_order_routes(
     make_client: ClientFactory,
 ) -> None:
     clock = FixedClock(datetime(2026, 12, 23, 14, 0, tzinfo=UTC))
     client = make_client(app_mode="demo", clock=clock)
 
-    # 1. Stateless export directly from Calculator drafts
+    # 1. Stateless export directly from Calculator selected orders
     draft_resp = client.post(
-        "/api/v1/orders/export-tws-csv",
+        "/api/v1/calculator/export-tws-csv",
         json={
             "reference_price": "52.40",
             "time_in_force": "GTC",
             "orders": [
                 {
                     "symbol": "GLDM",
-                    "side": "BUY",
                     "order_type": "STP_LMT",
-                    "source_kind": "future_grid_buy",
-                    "grid_level": 1,
                     "shares": 35,
                     "trigger_price": "51.88",
                     "stop_price": "52.04",
@@ -356,77 +353,46 @@ def test_export_tws_csv_api_from_drafts_and_from_queued_order_ids(
     assert parsed[0]["Rth"] == "TRUE"
     assert "Account" not in parsed[0]
 
-    # 2. Export from queued order_ids (Order Review Queue) with optional Account
-    queue_resp = client.post(
-        "/api/v1/orders/queue",
+    # 2. Multi-symbol export with optional Account and DAY TIF
+    multi_resp = client.post(
+        "/api/v1/calculator/export-tws-csv",
         json={
+            "time_in_force": "DAY",
+            "account": "U9988776",
             "orders": [
                 {
                     "symbol": "AAPL",
-                    "side": "BUY",
                     "order_type": "LMT",
-                    "source_kind": "initial_base",
                     "shares": 26,
                     "limit_price": "228.50",
                 },
                 {
                     "symbol": "NVDA",
-                    "side": "BUY",
                     "order_type": "STP_LMT",
-                    "source_kind": "future_grid_buy",
-                    "grid_level": 2,
                     "shares": 20,
                     "trigger_price": "133.61",
                     "stop_price": "134.61",
                     "limit_price": "134.95",
                     "trail_pct": "0.007500",
                 },
-            ]
+            ],
         },
     )
-    order_ids = [item["id"] for item in queue_resp.json()["orders"]]
-
-    queue_export = client.post(
-        "/api/v1/orders/export-tws-csv",
-        json={"order_ids": order_ids, "account": "U9988776"},
-    )
-    assert queue_export.status_code == 200
+    assert multi_resp.status_code == 200
     assert (
-        queue_export.headers["content-disposition"]
+        multi_resp.headers["content-disposition"]
         == 'attachment; filename="kongming-basket-MULTI-20261223.csv"'
     )
-    assert queue_export.headers["x-row-count"] == "2"
-    q_rows = list(csv.DictReader(io.StringIO(queue_export.text)))
-    assert [r["Symbol"] for r in q_rows] == ["AAPL", "NVDA"]
-    assert all(r["Account"] == "U9988776" for r in q_rows)
+    assert multi_resp.headers["x-row-count"] == "2"
+    m_rows = list(csv.DictReader(io.StringIO(multi_resp.text)))
+    assert [r["Symbol"] for r in m_rows] == ["AAPL", "NVDA"]
+    assert all(r["Account"] == "U9988776" and r["TimeInForce"] == "DAY" for r in m_rows)
 
-    # 3. Session isolation: another visitor cannot export visitor 1's order_ids
-    other_visitor = make_client(app_mode="demo", clock=clock)
-    assert (
-        other_visitor.post(
-            "/api/v1/orders/export-tws-csv",
-            json={"order_ids": order_ids},
-        ).status_code
-        == 404
-    )
+    # 3. API validation guards
+    assert client.post("/api/v1/calculator/export-tws-csv", json={}).status_code == 422
+    assert client.post("/api/v1/calculator/export-tws-csv", json={"orders": []}).status_code == 422
 
-    # 4. API validation guards
-    assert client.post("/api/v1/orders/export-tws-csv", json={}).status_code == 422
-    assert (
-        client.post(
-            "/api/v1/orders/export-tws-csv",
-            json={"orders": [], "order_ids": order_ids},
-        ).status_code
-        == 422
-    )
-    assert client.post("/api/v1/orders/export-tws-csv", json={"order_ids": []}).status_code == 422
-    assert (
-        client.post("/api/v1/orders/export-tws-csv", json={"order_ids": ["   "]}).status_code == 422
-    )
-    assert (
-        client.post(
-            "/api/v1/orders/export-tws-csv",
-            json={"order_ids": [order_ids[0], order_ids[0]]},
-        ).status_code
-        == 422
-    )
+    # 4. Removed mock broker / order queue routes return 404
+    assert client.get("/api/v1/orders").status_code == 404
+    assert client.get("/api/v1/orders/broker/health").status_code == 404
+    assert client.post("/api/v1/orders/export-tws-csv", json={"orders": []}).status_code == 404

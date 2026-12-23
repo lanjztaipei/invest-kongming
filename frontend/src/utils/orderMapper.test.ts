@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { CalculatorComputeResponse } from "../types/api";
-import { buildOrderCandidates, collectSelectedDrafts } from "./orderMapper";
+import {
+  buildExportCandidates,
+  collectSelectedExportOrders,
+} from "./orderMapper";
 
 function makeSampleResponse(
   overrides: Partial<CalculatorComputeResponse> = {},
@@ -88,28 +91,22 @@ function makeSampleResponse(
 }
 
 describe("orderMapper utilities", () => {
-  it("maps only independent future_grid_buy orders in rebalance mode, skipping existing lots and 0-share levels", () => {
+  it("maps only independent future_grid buy orders in rebalance mode, skipping existing lots and 0-share levels", () => {
     const res = makeSampleResponse();
-    const bundles = buildOrderCandidates(res);
+    const candidates = buildExportCandidates(res);
 
-    expect(bundles).toHaveLength(1);
-    const gridBundle = bundles[0]!;
-    expect(gridBundle.key).toBe("future-grid-L2");
-    expect(gridBundle.drafts).toEqual([
-      {
-        symbol: "AAPL",
-        side: "BUY",
-        order_type: "STP_LMT",
-        source_kind: "future_grid_buy",
-        grid_level: 2,
-        shares: 11,
-        trigger_price: "221.70",
-        stop_price: "222.59",
-        limit_price: "222.92",
-        trail_pct: "0.004000",
-        estimated_fee: "0.35",
-      },
-    ]);
+    expect(candidates).toHaveLength(1);
+    const gridCandidate = candidates[0]!;
+    expect(gridCandidate.key).toBe("future-grid-L2");
+    expect(gridCandidate.order).toEqual({
+      symbol: "AAPL",
+      order_type: "STP_LMT",
+      shares: 11,
+      trigger_price: "221.70",
+      stop_price: "222.59",
+      limit_price: "222.92",
+      trail_pct: "0.004000",
+    });
   });
 
   it("maps initial_base LMT order in new position mode", () => {
@@ -129,16 +126,13 @@ describe("orderMapper utilities", () => {
       future_grid: [],
     });
 
-    const drafts = collectSelectedDrafts(res, new Set(["initial-base"]));
-    expect(drafts).toEqual([
+    const orders = collectSelectedExportOrders(res, new Set(["initial-base"]));
+    expect(orders).toEqual([
       {
         symbol: "AAPL",
-        side: "BUY",
         order_type: "LMT",
-        source_kind: "initial_base",
         shares: 26,
         limit_price: "228.50",
-        estimated_fee: "0.35",
       },
     ]);
   });

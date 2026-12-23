@@ -68,17 +68,13 @@ class ClientFactory(Protocol):
         demo_max_active_sessions: int = 500,
         demo_max_symbols_per_session: int = 20,
         demo_max_lots_per_symbol: int = 100,
-        demo_max_orders_per_session: int = 200,
     ) -> TestClient: ...
 
 
 def _truncate_all_tables(engine: Engine) -> None:
     with engine.begin() as conn:
         conn.execute(
-            text(
-                "TRUNCATE TABLE order_submissions, orders, holding_lots, "
-                "holdings, demo_sessions, atr_cache CASCADE"
-            )
+            text("TRUNCATE TABLE holding_lots, holdings, demo_sessions, atr_cache CASCADE")
         )
 
 
@@ -135,7 +131,6 @@ def make_client(db_engine: Engine, clean_db: None) -> Iterator[ClientFactory]:
             demo_max_active_sessions: int = 500,
             demo_max_symbols_per_session: int = 20,
             demo_max_lots_per_symbol: int = 100,
-            demo_max_orders_per_session: int = 200,
         ) -> TestClient:
             settings_kwargs: dict[str, object] = {
                 "env": env,
@@ -154,7 +149,6 @@ def make_client(db_engine: Engine, clean_db: None) -> Iterator[ClientFactory]:
                 "demo_max_active_sessions": demo_max_active_sessions,
                 "demo_max_symbols_per_session": demo_max_symbols_per_session,
                 "demo_max_lots_per_symbol": demo_max_lots_per_symbol,
-                "demo_max_orders_per_session": demo_max_orders_per_session,
             }
             if cors_origins is not None:
                 settings_kwargs["cors_origins"] = cors_origins

@@ -6,7 +6,6 @@ import asyncio
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
 
 import pytest
 from sqlalchemy import select
@@ -24,7 +23,7 @@ from app.core.security import (
     ApiRateLimitMiddleware,
     SecurityHeadersMiddleware,
 )
-from app.db.models import DemoSessionModel, HoldingModel, OrderModel
+from app.db.models import DemoSessionModel, HoldingModel
 from app.storage.demo_session import DEMO_SEED_SYMBOLS, SqlAlchemyDemoSessionManager
 from tests.conftest import ClientFactory, FakeMarketDataFetcher, FixedClock
 
@@ -46,17 +45,6 @@ def _sample_bars(count: int = 80) -> list[OHLCBar]:
             )
         cur += timedelta(days=1)
     return bars
-
-
-def _sample_order_draft(symbol: str = "AAPL") -> dict[str, Any]:
-    return {
-        "symbol": symbol,
-        "side": "BUY",
-        "order_type": "LMT",
-        "source_kind": "initial_base",
-        "shares": 10,
-        "limit_price": "220.00",
-    }
 
 
 def test_prod_cors_default_disallows_localhost_and_allows_same_origin(
@@ -408,15 +396,13 @@ def test_demo_session_creation_rate_limit_protects_db_and_allows_existing_cookie
         assert session_ids == {sid1, sid2}
 
 
-def test_demo_db_capacity_guardrails_symbols_lots_and_orders(
+def test_demo_db_capacity_guardrails_symbols_and_lots(
     make_client: ClientFactory,
-    db_session_factory: sessionmaker[Session],
 ) -> None:
     client = make_client(
         app_mode="demo",
         demo_max_symbols_per_session=5,
         demo_max_lots_per_symbol=3,
-        demo_max_orders_per_session=2,
     )
 
     # Demo starts with 5 seeded symbols (at the 5-symbol cap)
@@ -467,29 +453,6 @@ def test_demo_db_capacity_guardrails_symbols_lots_and_orders(
         == 200
     )
 
-    # Orders cap: batch of 3 exceeds cap of 2 atomically (0 rows inserted)
-    r_batch_over = client.post(
-        "/api/v1/orders/queue",
-        json={"orders": [_sample_order_draft() for _ in range(3)]},
-    )
-    assert r_batch_over.status_code == 403
-    assert r_batch_over.json()["code"] == "DEMO_QUOTA_EXCEEDED"
-    with db_session_factory() as db:
-        assert list(db.scalars(select(OrderModel)).all()) == []
-
-    # Queueing 2 orders succeeds, 3rd order hits cap
-    r_batch_ok = client.post(
-        "/api/v1/orders/queue",
-        json={"orders": [_sample_order_draft(), _sample_order_draft("NVDA")]},
-    )
-    assert r_batch_ok.status_code == 200
-    r_third = client.post(
-        "/api/v1/orders/queue",
-        json={"orders": [_sample_order_draft("GOOGL")]},
-    )
-    assert r_third.status_code == 403
-    assert r_third.json()["code"] == "DEMO_QUOTA_EXCEEDED"
-
 
 def test_self_hosted_mode_does_not_enforce_demo_capacity_caps(
     make_client: ClientFactory,
@@ -498,7 +461,6 @@ def test_self_hosted_mode_does_not_enforce_demo_capacity_caps(
         app_mode="self_hosted",
         demo_max_symbols_per_session=1,
         demo_max_lots_per_symbol=1,
-        demo_max_orders_per_session=1,
     )
 
     assert (
@@ -517,13 +479,6 @@ def test_self_hosted_mode_does_not_enforce_demo_capacity_caps(
         client.post(
             "/api/v1/holdings/AAPL/lots",
             json={"type": "grid", "price": "95", "shares": 5},
-        ).status_code
-        == 200
-    )
-    assert (
-        client.post(
-            "/api/v1/orders/queue",
-            json={"orders": [_sample_order_draft(), _sample_order_draft("MSFT")]},
         ).status_code
         == 200
     )
