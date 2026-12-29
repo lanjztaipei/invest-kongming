@@ -31,8 +31,7 @@ frontend/.vite
 **/.env.*
 !.env.example
 
-# Docs, test cases & container orchestration files
-test_cases
+# Docs & container orchestration files
 docs
 *.md
 Dockerfile*
