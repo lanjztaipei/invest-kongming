@@ -214,13 +214,6 @@ DEMO_SEED_SYMBOLS: Final[tuple[str, ...]] = tuple(
 )
 
 
-@dataclass(frozen=True)
-class ResolvedDemoSession:
-    session_id: str
-    created: bool
-    expires_at: datetime
-
-
 class DemoSessionManager(Protocol):
     """Manages isolated demo visitor sessions, seeding, reset, and TTL expiration."""
 
@@ -229,14 +222,13 @@ class DemoSessionManager(Protocol):
         cookie_session_id: str | None,
         *,
         before_create: Callable[[], None] | None = None,
-    ) -> ResolvedDemoSession: ...
+    ) -> str: ...
     def reset_session(
         self,
         cookie_session_id: str | None,
         *,
         before_create: Callable[[], None] | None = None,
-    ) -> ResolvedDemoSession: ...
-    def cleanup_expired_sessions(self) -> int: ...
+    ) -> str: ...
 
 
 def is_valid_demo_session_id(value: str | None) -> bool:
@@ -275,9 +267,6 @@ class SqlAlchemyDemoSessionManager:
         db.execute(delete(HoldingModel).where(HoldingModel.session_id.in_(safe_ids)))
         db.execute(delete(DemoSessionModel).where(DemoSessionModel.session_id.in_(safe_ids)))
         return len(safe_ids)
-
-    def _clear_session_data(self, db: Session, session_id: str) -> None:
-        db.execute(delete(HoldingModel).where(HoldingModel.session_id == session_id))
 
     def _seed_holdings(self, db: Session, session_id: str, now: datetime) -> None:
         for seed in DEMO_HOLDING_SEEDS:
@@ -385,21 +374,12 @@ class SqlAlchemyDemoSessionManager:
         self._seed_holdings(db, new_session_id, now)
         return new_session_id
 
-    def cleanup_expired_sessions(self) -> int:
-        now = self._clock.now()
-        with self._session_factory() as db:
-            deleted = self._delete_expired_in_tx(db, now)
-            db.commit()
-        with self._cleanup_lock:
-            self._last_cleanup_at = now
-        return deleted
-
     def ensure_session(
         self,
         cookie_session_id: str | None,
         *,
         before_create: Callable[[], None] | None = None,
-    ) -> ResolvedDemoSession:
+    ) -> str:
         now = self._clock.now()
         expires_at = now + self._ttl
         with self._session_factory() as db:
@@ -411,11 +391,7 @@ class SqlAlchemyDemoSessionManager:
                     existing.last_accessed_at = now
                     existing.expires_at = expires_at
                     db.commit()
-                    return ResolvedDemoSession(
-                        session_id=existing.session_id,
-                        created=False,
-                        expires_at=expires_at,
-                    )
+                    return existing.session_id
                 if existing is not None:
                     self._purge_sessions(db, [existing.session_id])
 
@@ -426,18 +402,14 @@ class SqlAlchemyDemoSessionManager:
                 before_create=before_create,
             )
             db.commit()
-            return ResolvedDemoSession(
-                session_id=new_session_id,
-                created=True,
-                expires_at=expires_at,
-            )
+            return new_session_id
 
     def reset_session(
         self,
         cookie_session_id: str | None,
         *,
         before_create: Callable[[], None] | None = None,
-    ) -> ResolvedDemoSession:
+    ) -> str:
         now = self._clock.now()
         expires_at = now + self._ttl
         with self._session_factory() as db:
@@ -446,16 +418,14 @@ class SqlAlchemyDemoSessionManager:
                 assert cookie_session_id is not None
                 existing = db.get(DemoSessionModel, cookie_session_id)
                 if existing is not None and existing.expires_at > now:
-                    self._clear_session_data(db, existing.session_id)
+                    db.execute(
+                        delete(HoldingModel).where(HoldingModel.session_id == existing.session_id)
+                    )
                     self._seed_holdings(db, existing.session_id, now)
                     existing.last_accessed_at = now
                     existing.expires_at = expires_at
                     db.commit()
-                    return ResolvedDemoSession(
-                        session_id=existing.session_id,
-                        created=False,
-                        expires_at=expires_at,
-                    )
+                    return existing.session_id
                 if existing is not None:
                     self._purge_sessions(db, [existing.session_id])
 
@@ -466,8 +436,4 @@ class SqlAlchemyDemoSessionManager:
                 before_create=before_create,
             )
             db.commit()
-            return ResolvedDemoSession(
-                session_id=new_session_id,
-                created=True,
-                expires_at=expires_at,
-            )
+            return new_session_id

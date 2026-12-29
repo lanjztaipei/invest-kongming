@@ -12,6 +12,7 @@ from app.core.decimal_utils import (
     ONE,
     ZERO,
     decimal_context,
+    ensure_finite_decimal,
     floor_int,
     round_price,
     round_ratio,
@@ -131,9 +132,6 @@ class StrategyDashboard:
 class StrategyResult:
     symbol: str
     mode: Literal["new", "rebalance"]
-    initial_base_shares: int | None
-    filled_grid_count: int
-    capital_growth_rate: Decimal | None
     params_summary: StrategyParamsSummary
     dashboard: StrategyDashboard
     holdings: tuple[ComputedLot, ...]
@@ -149,11 +147,6 @@ def validate_symbol(symbol: str) -> str:
     if not SYMBOL_PATTERN.fullmatch(normalized):
         raise ValidationError("symbol 格式不合法，須符合 ^[A-Z0-9.\\-]{1,10}$")
     return normalized
-
-
-def _ensure_finite(value: Decimal, name: str) -> None:
-    if not isinstance(value, Decimal) or not value.is_finite():
-        raise ValidationError(f"{name} 必須為有限數值")
 
 
 def validate_core_params(
@@ -181,7 +174,7 @@ def validate_core_params(
         (stop_limit_slippage_pct, "stop_limit_slippage_pct"),
         (max_depth_pct, "max_depth_pct"),
     ):
-        _ensure_finite(value, name)
+        ensure_finite_decimal(value, name)
 
     if budget <= ZERO:
         raise ValidationError("budget 必須大於 0")
@@ -218,7 +211,7 @@ def validate_lot_fields(
     """Validate a single holding lot."""
     if lot_type not in ("base", "grid"):
         raise ValidationError("lot.type 只能為 'base' 或 'grid'")
-    _ensure_finite(price, "lot.price")
+    ensure_finite_decimal(price, "lot.price")
     if price <= ZERO:
         raise ValidationError("lot.price 必須大於 0")
     if isinstance(shares, bool) or not isinstance(shares, int) or shares < 1:
@@ -273,7 +266,7 @@ def compute_strategy(strategy_input: StrategyInput) -> StrategyResult:
         max_depth_pct=strategy_input.max_depth_pct,
     )
     if strategy_input.current_price is not None:
-        _ensure_finite(strategy_input.current_price, "current_price")
+        ensure_finite_decimal(strategy_input.current_price, "current_price")
         if strategy_input.current_price <= ZERO:
             raise ValidationError("current_price 必須大於 0")
     validate_holdings_list(strategy_input.holdings)
@@ -294,7 +287,6 @@ def compute_strategy(strategy_input: StrategyInput) -> StrategyResult:
                 initial_price=strategy_input.initial_price,
                 fee_schedule=fee_schedule,
             )
-            initial_base_shares: int | None = computed_base_shares
             estimated_base_buy_fee = (
                 estimate_order_fee(
                     shares=computed_base_shares,
@@ -327,7 +319,6 @@ def compute_strategy(strategy_input: StrategyInput) -> StrategyResult:
             )
         else:
             mode = "rebalance"
-            initial_base_shares = None
             open_buy_fees = sum((lot.buy_fee for lot in strategy_input.holdings), ZERO)
             invested_capital = sum(
                 (lot.price * Decimal(lot.shares) for lot in strategy_input.holdings), ZERO
@@ -383,7 +374,6 @@ def compute_strategy(strategy_input: StrategyInput) -> StrategyResult:
 
         # Future buy grid levels: fixed coordinates level = filled_grid_count + 1 .. total_grid_levels
         future_grid: list[FutureGridLevel] = []
-        capital_growth_rate: Decimal | None = None
         if not warnings:
             assert anchor_price is not None
             capital_growth_rate = (effective_budget / invested_capital) ** (
@@ -492,9 +482,6 @@ def compute_strategy(strategy_input: StrategyInput) -> StrategyResult:
         return StrategyResult(
             symbol=symbol,
             mode=mode,
-            initial_base_shares=initial_base_shares,
-            filled_grid_count=filled_grid_count,
-            capital_growth_rate=capital_growth_rate,
             params_summary=params_summary,
             dashboard=dashboard,
             holdings=tuple(computed_lots),

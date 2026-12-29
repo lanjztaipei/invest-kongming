@@ -145,7 +145,7 @@
     - **動態虛設母單價位**：取 `base_price = max(reference_price, trigger_price, stop_price, limit_price)`，設定 `dummy_stop = round_price(base_price × 1.50)`（`AuxPrice` 與 `StopPrice`）、`dummy_limit = round_price(dummy_stop × 1.01)`（`LmtPrice`，若捨入後未大於 `dummy_stop` 則補 `+0.01`）；確保未觸發前遠高於現行市價不誤成交，同時落在 TWS 預設 +100% 價格防呆上限內。
 - **格式與安全防護**：
   - 編碼為 **UTF-8 無 BOM**、純逗號分隔無多餘空白、固定 LF（`\n`）換行；所有 `Decimal` 價格與百分比以 `format(normalized, "f")` 輸出（嚴禁科學記號）。
-  - 內建 **CSV Formula Injection 防護**：所有文字儲存格於寫出前檢查是否以 `=`、`+`、`-`、`@` 開頭或含 `\t`、`\r`、`\n`、`\x00`，違規一律拒絕並回傳 `422 VALIDATION_ERROR`。
+  - 內建 **CSV Formula Injection 防護**：所有文字儲存格於寫出前檢查是否以 `=`、`+`、`-`、`@`、`\t`、`\r` 開頭，或於內容中含 `\r`、`\n`、`\x00`，違規一律拒絕並回傳 `422 VALIDATION_ERROR`。
   - 回應標頭包含 `Content-Type: text/csv; charset=utf-8`、`Content-Disposition: attachment; filename="kongming-basket-{SYMBOL|MULTI}-{YYYYMMDD}.csv"`（非 `[A-Z0-9-]` 字元轉為 `_`）與 `X-Row-Count`，並於 CORS `expose_headers` 顯式開放供前端讀取。
 
 ---

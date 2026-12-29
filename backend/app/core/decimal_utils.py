@@ -38,6 +38,12 @@ def decimal_context() -> Iterator[None]:
         yield
 
 
+def ensure_finite_decimal(value: Decimal, field_name: str) -> None:
+    """Validate that a Decimal value is finite."""
+    if not isinstance(value, Decimal) or not value.is_finite():
+        raise ValidationError(f"{field_name} 必須為有限數值")
+
+
 def to_decimal(value: Decimal | int | str | float, field_name: str = "value") -> Decimal:
     """Convert an external number to a finite Decimal via string conversion for floats."""
     if isinstance(value, bool):

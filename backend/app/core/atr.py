@@ -25,8 +25,6 @@ class OHLCBar:
 class WilderATRResult:
     """Output of Wilder's ATR calculation."""
 
-    period: int
-    atr: Decimal
     atr_pct: Decimal
     atr_pct_rounded: Decimal
     atr_series: tuple[tuple[date, Decimal], ...]
@@ -85,8 +83,6 @@ def compute_wilder_atr(bars: Sequence[OHLCBar], period: int) -> WilderATRResult:
         atr_pct_rounded = round_ratio(atr_pct)
 
         return WilderATRResult(
-            period=period,
-            atr=atr,
             atr_pct=atr_pct,
             atr_pct_rounded=atr_pct_rounded,
             atr_series=tuple(series),

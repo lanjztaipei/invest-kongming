@@ -12,10 +12,11 @@ export class ApiError extends Error {
   }
 }
 
-export interface RequestOptions {
+interface RequestOptions {
   method?: "GET" | "POST" | "PUT" | "DELETE";
   body?: unknown;
   signal?: AbortSignal;
+  accept?: string;
 }
 
 function isApiErrorBody(value: unknown): value is ApiErrorBody {
@@ -29,14 +30,15 @@ function isApiErrorBody(value: unknown): value is ApiErrorBody {
   );
 }
 
-export async function apiRequest<T>(
+export async function apiFetch(
   path: string,
   options: RequestOptions = {},
-): Promise<T> {
-  const { method = "GET", body, signal } = options;
+  errorFallbackPrefix = "請求失敗",
+): Promise<Response> {
+  const { method = "GET", body, signal, accept = "application/json" } = options;
 
   const headers: Record<string, string> = {
-    Accept: "application/json",
+    Accept: accept,
   };
   let serializedBody: string | undefined;
 
@@ -61,27 +63,43 @@ export async function apiRequest<T>(
     throw new ApiError(0, "NETWORK_ERROR", "無法連線至後端 API，請確認服務是否啟動");
   }
 
-  const contentType = response.headers.get("content-type") ?? "";
-  const isJson = contentType.includes("application/json");
-  let parsed: unknown = null;
-
-  if (isJson) {
-    try {
-      parsed = await response.json();
-    } catch {
-      parsed = null;
-    }
-  }
-
   if (!response.ok) {
+    const contentType = response.headers.get("content-type") ?? "";
+    let parsed: unknown = null;
+    if (contentType.includes("application/json")) {
+      try {
+        parsed = await response.json();
+      } catch {
+        parsed = null;
+      }
+    }
     if (isApiErrorBody(parsed)) {
       throw new ApiError(response.status, parsed.code, parsed.message);
     }
     throw new ApiError(
       response.status,
       `HTTP_${response.status}`,
-      `請求失敗（HTTP ${response.status}）`,
+      `${errorFallbackPrefix}（HTTP ${response.status}）`,
     );
+  }
+
+  return response;
+}
+
+export async function apiRequest<T>(
+  path: string,
+  options: RequestOptions = {},
+): Promise<T> {
+  const response = await apiFetch(path, options);
+  const contentType = response.headers.get("content-type") ?? "";
+  let parsed: unknown = null;
+
+  if (contentType.includes("application/json")) {
+    try {
+      parsed = await response.json();
+    } catch {
+      parsed = null;
+    }
   }
 
   return parsed as T;

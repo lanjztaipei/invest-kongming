@@ -7,7 +7,7 @@ import {
   formatPrice,
   formatShares,
 } from "../../utils/format";
-import { getFutureGridCandidateKey } from "../../utils/orderMapper";
+import { getFutureGridCandidateKey } from "../../utils/twsExportMapper";
 
 export interface FutureGridTableProps {
   levels: FutureGridLevel[];

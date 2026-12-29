@@ -35,9 +35,6 @@ def _load_snapshot_bars() -> dict[str, tuple[OHLCBar, ...]]:
 class DemoSnapshotFetcher:
     """MarketDataFetcher serving bundled historical OHLC bars for the 5 demo tickers."""
 
-    def supported_symbols(self) -> tuple[str, ...]:
-        return tuple(sorted(_load_snapshot_bars().keys()))
-
     def fetch_daily_bars(self, symbol: str) -> list[OHLCBar]:
         bars = _load_snapshot_bars().get(symbol.upper())
         return list(bars) if bars is not None else []

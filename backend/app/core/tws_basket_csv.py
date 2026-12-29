@@ -24,7 +24,6 @@ from app.core.strategy import validate_symbol
 OrderType = Literal["LMT", "STP_LMT"]
 TimeInForce = Literal["GTC", "DAY"]
 
-VALID_ORDER_TYPES: Final[frozenset[str]] = frozenset({"LMT", "STP_LMT"})
 VALID_TIF: Final[frozenset[str]] = frozenset({"GTC", "DAY"})
 ACCOUNT_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[A-Z0-9]{1,24}$")
 # Dangerous leading chars for spreadsheet/CSV formula injection

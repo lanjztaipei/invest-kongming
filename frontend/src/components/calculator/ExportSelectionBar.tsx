@@ -4,7 +4,7 @@ import type { CalculatorComputeResponse, DecimalString } from "../../types/api";
 import {
   buildExportCandidates,
   collectSelectedExportOrders,
-} from "../../utils/orderMapper";
+} from "../../utils/twsExportMapper";
 import { TwsExportModal } from "./TwsExportModal";
 
 export interface ExportSelectionBarProps {

@@ -49,7 +49,6 @@ class RecoveringMarketDataFetcher:
 
 def test_demo_snapshot_fetcher_integrity_matches_seed_symbols() -> None:
     fetcher = DemoSnapshotFetcher()
-    assert fetcher.supported_symbols() == DEMO_SEED_SYMBOLS
     assert fetcher.fetch_daily_bars("UNKNOWN") == []
 
     for check_dt in (

@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Final, Literal
 
-from app.core.decimal_utils import ONE, ZERO, decimal_context, round_price
+from app.core.decimal_utils import ONE, ZERO, decimal_context, ensure_finite_decimal, round_price
 from app.core.errors import ValidationError
 
 FeePreset = Literal["zero", "ibkr_tiered", "ibkr_fixed", "percentage", "custom"]
@@ -72,14 +72,9 @@ FEE_PRESET_DEFAULTS: Final[dict[FeePreset, FeeSchedule]] = {
 }
 
 
-def _ensure_finite_fee_decimal(value: Decimal, field_name: str) -> None:
-    if not isinstance(value, Decimal) or not value.is_finite():
-        raise ValidationError(f"{field_name} 必須為有限數值")
-
-
 def validate_fee_amount(value: Decimal, field_name: str) -> Decimal:
     """Validate a non-negative finite fee amount and round to 2 decimals."""
-    _ensure_finite_fee_decimal(value, field_name)
+    ensure_finite_decimal(value, field_name)
     if value < ZERO:
         raise ValidationError(f"{field_name} 必須大於或等於 0")
     return round_price(value)
@@ -90,9 +85,9 @@ def validate_fee_schedule(schedule: FeeSchedule) -> FeeSchedule:
     if schedule.preset not in VALID_FEE_PRESETS:
         raise ValidationError(f"不支援的手續費範本：{schedule.preset}")
 
-    _ensure_finite_fee_decimal(schedule.per_share, "fee_per_share")
-    _ensure_finite_fee_decimal(schedule.rate_pct, "fee_rate_pct")
-    _ensure_finite_fee_decimal(schedule.min_fee, "fee_min")
+    ensure_finite_decimal(schedule.per_share, "fee_per_share")
+    ensure_finite_decimal(schedule.rate_pct, "fee_rate_pct")
+    ensure_finite_decimal(schedule.min_fee, "fee_min")
 
     if schedule.per_share < ZERO:
         raise ValidationError("fee_per_share 必須大於或等於 0")
@@ -101,7 +96,7 @@ def validate_fee_schedule(schedule: FeeSchedule) -> FeeSchedule:
     if schedule.min_fee < ZERO:
         raise ValidationError("fee_min 必須大於或等於 0")
     if schedule.max_pct is not None:
-        _ensure_finite_fee_decimal(schedule.max_pct, "fee_max_pct")
+        ensure_finite_decimal(schedule.max_pct, "fee_max_pct")
         if schedule.max_pct <= ZERO or schedule.max_pct > ONE:
             raise ValidationError("fee_max_pct 必須介於 (0, 1] 之間")
 
@@ -153,7 +148,7 @@ def estimate_order_fee(
     if `max_pct` is configured. Returns `$0.00` when `shares <= 0`, `price <= 0`, or schedule is zero.
     """
     validate_fee_schedule(schedule)
-    _ensure_finite_fee_decimal(price, "price")
+    ensure_finite_decimal(price, "price")
     if isinstance(shares, bool) or not isinstance(shares, int) or shares < 0:
         raise ValidationError("shares 必須為 >= 0 的整數")
     if shares == 0 or price <= ZERO or schedule.is_zero:

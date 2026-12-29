@@ -1,4 +1,4 @@
-"""Tests for buy-side fee estimation, cashflow, holdings fee schedule, and order fee tracking."""
+"""Tests for buy-side fee estimation, cashflow, and holdings fee schedule."""
 
 from __future__ import annotations
 
@@ -96,7 +96,7 @@ def test_buy_fee_new_mode_cashflow_and_future_grid_budget_cap() -> None:
     )
 
     dash = result.dashboard
-    assert result.initial_base_shares == 30
+    assert dash.base_shares == 30
     assert result.holdings[0].buy_fee == Decimal("1.00")
     assert dash.open_buy_fees == Decimal("1.00")
     assert dash.effective_budget == Decimal("9999.00")

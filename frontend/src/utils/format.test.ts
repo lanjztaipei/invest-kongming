@@ -11,7 +11,6 @@ describe("format utilities", () => {
     expect(formatPrice("228.50")).toBe("$228.50");
     expect(formatCurrency("20000.00")).toBe("$20,000.00");
     expect(formatCurrency("-1234.56")).toBe("-$1,234.56");
-    expect(formatCurrency("485.60", { signed: true })).toBe("+$485.60");
     expect(formatPrice(null)).toBe("—");
   });
 

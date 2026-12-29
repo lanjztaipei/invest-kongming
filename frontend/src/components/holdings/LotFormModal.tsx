@@ -311,7 +311,7 @@ export function LotFormModal({
               className="tabular-nums mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-sm text-slate-900 focus:border-sky-500 focus:bg-white focus:outline-none"
             />
             <p className="mt-1 text-[11px] text-slate-500">
-              預設依標的費率自動預估，可直接改填券商對帳單實際金額（方案 A 計入剩餘現金）
+              預設依標的費率自動預估，可直接改填券商對帳單實際金額（將自預算扣除以計算剩餘現金）
             </p>
           </div>
 

@@ -32,10 +32,6 @@ export interface ApiErrorBody {
   message: string;
 }
 
-export interface HealthResponse {
-  status: string;
-}
-
 export interface AppMetaResponse {
   app_mode: AppMode;
   demo_reset_enabled: boolean;

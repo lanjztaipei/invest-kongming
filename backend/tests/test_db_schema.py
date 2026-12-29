@@ -9,9 +9,9 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 
 from app.core.errors import BaseLotExistsError, NotFoundError
-from app.db import (
+from app.db.base import Base
+from app.db.models import (
     AtrCacheModel,
-    Base,
     DemoSessionModel,
     HoldingLotModel,
     HoldingModel,
@@ -111,8 +111,6 @@ def test_sqlalchemy_holdings_store_session_isolation_and_atomicity(db_session_fa
     """Verify multi-session isolation and atomic transaction rollback on errors."""
     store_a = SqlAlchemyHoldingsStore(db_session_factory, session_id="session-a")
     store_b = SqlAlchemyHoldingsStore(db_session_factory, session_id="session-b")
-    assert store_a.session_id == "session-a"
-    assert store_b.session_id == "session-b"
 
     holding_a = store_a.upsert_params(
         "AAPL",
