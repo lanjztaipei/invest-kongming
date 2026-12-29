@@ -17,13 +17,13 @@ function parseDecimal(value: DecimalString | number | null | undefined): Decimal
 
 export function formatCurrency(
   value: DecimalString | number | null | undefined,
-  options: { currency?: string; decimals?: number; signed?: boolean } = {},
+  options: { currency?: string; decimals?: number } = {},
 ): string {
   const parsed = parseDecimal(value);
   if (parsed === null) {
     return EMPTY_VALUE;
   }
-  const { currency = "$", decimals = 2, signed = false } = options;
+  const { currency = "$", decimals = 2 } = options;
   const fixed = parsed.abs().toFixed(decimals);
   const [intPart = "0", fracPart] = fixed.split(".");
   const withCommas = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
@@ -31,9 +31,6 @@ export function formatCurrency(
 
   if (parsed.isNegative()) {
     return `-${currency}${formattedNumber}`;
-  }
-  if (signed && parsed.isPositive()) {
-    return `+${currency}${formattedNumber}`;
   }
   return `${currency}${formattedNumber}`;
 }
@@ -61,23 +58,4 @@ export function formatShares(value: number | null | undefined): string {
     return EMPTY_VALUE;
   }
   return value.toLocaleString("en-US");
-}
-
-export function formatDateTime(iso: string | null | undefined): string {
-  if (!iso) {
-    return EMPTY_VALUE;
-  }
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) {
-    return iso;
-  }
-  return date.toLocaleString("zh-TW", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  });
 }

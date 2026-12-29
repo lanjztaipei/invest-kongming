@@ -15,7 +15,6 @@
 backend/coverage.xml
 backend/.coverage
 backend/htmlcov
-backend/data
 backend/tests
 
 # Frontend dependencies, local build outputs & caches
@@ -31,8 +30,9 @@ frontend/.vite
 **/.env.*
 !.env.example
 
-# Docs & container orchestration files
+# Docs, local backtest data & container build files
 docs
+backtest
+data
 *.md
 Dockerfile*
-docker-compose*.yml

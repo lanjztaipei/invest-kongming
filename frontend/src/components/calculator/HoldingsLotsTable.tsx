@@ -6,7 +6,7 @@ import {
   formatPrice,
   formatShares,
 } from "../../utils/format";
-import { getHoldingCandidateKey } from "../../utils/orderMapper";
+import { getHoldingCandidateKey } from "../../utils/twsExportMapper";
 
 export interface HoldingsLotsTableProps {
   holdings: ComputedLot[];

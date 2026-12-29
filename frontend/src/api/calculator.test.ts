@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseCsvFilename } from "../api";
+import { parseCsvFilename } from "./calculator";
 
 describe("TWS Basket CSV export helpers", () => {
   it("extracts attachment filename from Content-Disposition header", () => {

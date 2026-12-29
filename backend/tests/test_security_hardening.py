@@ -511,37 +511,34 @@ def test_global_max_active_demo_sessions_evicts_lru_and_expired_first(
 
     # Touch sess_a so sess_b becomes least-recently-active
     clock.advance(minutes=1)
-    reused_a = manager.ensure_session(sess_a.session_id)
-    assert reused_a.created is False
+    reused_a = manager.ensure_session(sess_a)
+    assert reused_a == sess_a
 
     # Creating sess_c when at cap=2 must evict sess_b (oldest last_accessed_at)
     clock.advance(minutes=1)
     sess_c = manager.ensure_session(None)
-    assert sess_c.created is True
+    assert sess_c not in {sess_a, sess_b}
 
     with db_session_factory() as db:
         remaining = set(db.scalars(select(DemoSessionModel.session_id)).all())
-        assert remaining == {sess_a.session_id, sess_c.session_id}
+        assert remaining == {sess_a, sess_c}
         b_holdings = list(
-            db.scalars(
-                select(HoldingModel).where(HoldingModel.session_id == sess_b.session_id)
-            ).all()
+            db.scalars(select(HoldingModel).where(HoldingModel.session_id == sess_b)).all()
         )
         assert b_holdings == []
 
     # Now make sess_a expire while sess_c stays active (touch sess_c at +90m)
     clock.advance(minutes=90)
-    assert manager.ensure_session(sess_c.session_id).created is False
+    assert manager.ensure_session(sess_c) == sess_c
     # At +125m from sess_a's last touch, sess_a is expired while sess_c still has >80m left
     clock.advance(minutes=35)
     sess_d = manager.ensure_session(None)
-    assert sess_d.created is True
+    assert sess_d not in {sess_a, sess_c}
 
     with db_session_factory() as db:
         remaining_after_expired = set(db.scalars(select(DemoSessionModel.session_id)).all())
-        assert remaining_after_expired == {sess_c.session_id, sess_d.session_id}
+        assert remaining_after_expired == {sess_c, sess_d}
 
     # Evicted sess_b returning with old cookie transparently gets a fresh session (no 404)
-    rebuilt_b = manager.ensure_session(sess_b.session_id)
-    assert rebuilt_b.created is True
-    assert rebuilt_b.session_id != sess_b.session_id
+    rebuilt_b = manager.ensure_session(sess_b)
+    assert rebuilt_b != sess_b

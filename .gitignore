@@ -1,5 +1,4 @@
 backend/.venv/
-backend/data/
 data/
 .env
 .env.*
@@ -12,9 +11,6 @@ backend/.pytest_cache/
 **/__pycache__/
 *.pyc
 *.pyo
-*.lock
-!uv.lock
-TODO.md
 回測計畫.md
 frontend/node_modules/
 frontend/dist/

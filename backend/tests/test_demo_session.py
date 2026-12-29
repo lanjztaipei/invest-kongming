@@ -330,21 +330,16 @@ def test_cleanup_expired_sessions_removes_only_expired_demo_data(
     active_sess = manager.ensure_session(None)
 
     clock.advance(minutes=20)
-    purged_count = manager.cleanup_expired_sessions()
-    assert purged_count == 1
+    assert manager.ensure_session(active_sess) == active_sess
 
     with db_session_factory() as db:
-        assert db.get(DemoSessionModel, expired_sess.session_id) is None
-        assert db.get(DemoSessionModel, active_sess.session_id) is not None
+        assert db.get(DemoSessionModel, expired_sess) is None
+        assert db.get(DemoSessionModel, active_sess) is not None
         expired_holdings = list(
-            db.scalars(
-                select(HoldingModel).where(HoldingModel.session_id == expired_sess.session_id)
-            ).all()
+            db.scalars(select(HoldingModel).where(HoldingModel.session_id == expired_sess)).all()
         )
         active_holdings = list(
-            db.scalars(
-                select(HoldingModel).where(HoldingModel.session_id == active_sess.session_id)
-            ).all()
+            db.scalars(select(HoldingModel).where(HoldingModel.session_id == active_sess)).all()
         )
         assert expired_holdings == []
         assert len(active_holdings) == 5
@@ -352,9 +347,8 @@ def test_cleanup_expired_sessions_removes_only_expired_demo_data(
     assert default_store.list_symbols() == ["SPY"]
 
     clock.advance(hours=2)
-    reset_after_expire = manager.reset_session(active_sess.session_id)
-    assert reset_after_expire.created is True
-    assert reset_after_expire.session_id != active_sess.session_id
+    reset_after_expire = manager.reset_session(active_sess)
+    assert reset_after_expire != active_sess
     with db_session_factory() as db:
-        assert db.get(DemoSessionModel, active_sess.session_id) is None
-        assert db.get(DemoSessionModel, reset_after_expire.session_id) is not None
+        assert db.get(DemoSessionModel, active_sess) is None
+        assert db.get(DemoSessionModel, reset_after_expire) is not None

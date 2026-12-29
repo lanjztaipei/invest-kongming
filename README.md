@@ -25,6 +25,9 @@ docs/
 └── cloud-run-deploy.md  # GCP Cloud Run + Cloud SQL 公開 Demo 部署與成本控管指引
 deploy/
 └── cloudrun-deploy.sh   # 參數化 Cloud Build + Cloud Run 單容器部署腳本
+scripts/
+└── dev.ps1              # Windows 本機一鍵開發啟動腳本（啟動 Docker Desktop / PostgreSQL / 前後端）
+dev.bat                  # Windows 雙擊快速啟動入口（呼叫 scripts/dev.ps1）
 Dockerfile               # Multi-stage 單容器映像（Node 22 編譯前端 + Python 3.12 執行 FastAPI）
 .dockerignore            # Docker build context 排除清單
 backend/
@@ -60,6 +63,8 @@ frontend/
 ## 快速開始（使用 `uv`）
 
 先確認已安裝 [uv](https://docs.astral.sh/uv/)（Windows PowerShell 安裝方式：`irm https://astral.sh/uv/install.ps1 | iex`）。
+
+> **Windows 一鍵啟動（選用）**：若已安裝 Docker Desktop、Node.js 與 `uv`，可直接雙擊根目錄 [dev.bat](dev.bat) 或執行 `.\scripts\dev.ps1`，自動啟動本機 PostgreSQL、執行 `alembic upgrade head` 並開啟前後端開發伺服器。
 
 ### 1. 同步虛擬環境與相依套件
 
@@ -149,7 +154,7 @@ uv run pytest --cov=app -v
 uv run pip-audit --strict
 ```
 
-#### 前端品質門禁
+#### 前端品質門禁（與 GitHub Actions CI 相同）
 
 ```powershell
 cd frontend
@@ -157,7 +162,7 @@ npm run typecheck
 npm run lint
 npm run test
 npm run build
-npm audit
+npm audit --omit=dev
 ```
 
 ## 單容器 Docker 本機試跑與雲端部署

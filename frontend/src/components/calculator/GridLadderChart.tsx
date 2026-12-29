@@ -34,7 +34,6 @@ export interface GridLadderChartProps {
 
 interface LadderPoint {
   name: string;
-  level: number;
   buyTrigger: number;
   buyMax: number;
   cumulativeInvestment: number;
@@ -138,7 +137,6 @@ export function GridLadderChart({
     () =>
       futureGrid.map((item) => ({
         name: `L${item.level}`,
-        level: item.level,
         buyTrigger: Number(item.buy_trigger_price),
         buyMax: Number(item.buy_max_price),
         cumulativeInvestment: Number(item.cumulative_investment),

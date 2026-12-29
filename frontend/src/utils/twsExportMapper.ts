@@ -5,11 +5,9 @@ import type {
   TwsExportOrder,
 } from "../types/api";
 
-export interface ExportCandidate {
+interface ExportCandidate {
   /** Stable selection key within a single CalculatorComputeResponse */
   key: string;
-  label: string;
-  sublabel: string;
   order: TwsExportOrder;
 }
 
@@ -46,8 +44,6 @@ export function buildExportCandidates(
       }
       candidates.push({
         key,
-        label: `${result.symbol} 初始底倉買單`,
-        sublabel: `BUY LMT $${lot.price} × ${lot.shares} 股`,
         order: {
           symbol: result.symbol,
           order_type: "LMT",
@@ -67,8 +63,6 @@ export function buildExportCandidates(
 
     candidates.push({
       key,
-      label: `${result.symbol} 網格 L${level.level} 接刀買單`,
-      sublabel: `BUY STP_LMT ${level.buy_shares} 股 · 觸發 $${level.buy_trigger_price} / 止損 $${level.buy_max_price}`,
       order: {
         symbol: result.symbol,
         order_type: "STP_LMT",

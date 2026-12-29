@@ -210,7 +210,7 @@ gcloud run services update "${SERVICE_NAME}" \
 # 1. 健康檢查
 curl -fsS "${SERVICE_URL}/health"
 
-# 2. 確認執行模式為 demo + mock broker
+# 2. 確認執行模式為 demo（含 Demo 重置開關）
 curl -fsS "${SERVICE_URL}/api/v1/meta"
 
 # 3. 確認首次造訪自動預載 5 檔範例持股並核發 Secure + HttpOnly + SameSite=Lax Cookie
@@ -218,16 +218,16 @@ curl -i "${SERVICE_URL}/api/v1/holdings"
 
 # 4. 確認 SPA 首頁與子路由 F5 重整皆回傳 200 HTML（不 404）
 curl -I "${SERVICE_URL}/"
-curl -I "${SERVICE_URL}/orders"
+curl -I "${SERVICE_URL}/holdings"
 
 # 5. 確認不存在的 API 路徑仍回傳標準 JSON 404
 curl -i "${SERVICE_URL}/api/v1/unknown"
 ```
 
 在瀏覽器開啟 `${SERVICE_URL}`，測試：
-- 頂部模式徽章顯示 `Cloud Demo (Mock)` 與「重置範例資料」按鈕。
+- 頂部模式徽章顯示 `Cloud Demo` 與「重置範例資料」按鈕。
 - 檢視 5 檔預載持股（`AAPL`、`GOOGL`、`MSFT`、`NVDA`、`GLDM`）與 Recharts 網格視覺化。
-- 試算 → 加入待審下單佇列 → 人工送單 → 模擬成交 → 重整頁面（F5）確認資料與路由皆正常。
+- 試算 → 勾選接刀買單 → 匯出 IBKR TWS `.csv` → 切換至持股管理頁面做 CRUD → 重整頁面（F5）確認資料與路由皆正常。
 - 開啟無痕視窗確認不同訪客擁有各自隔離的 Demo 資料空間。
 
 ---

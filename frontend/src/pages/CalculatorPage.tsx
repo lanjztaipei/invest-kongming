@@ -25,11 +25,12 @@ import type {
 import {
   applyMarketDataToHoldingForm,
   buildComputeRequest,
+  buildUpsertHoldingPayload,
   DEFAULT_CALCULATOR_FORM,
-  pctInputToRatio,
   suggestParamsFromAtr,
   type CalculatorFormState,
 } from "../utils/calculatorForm";
+import { buildExportCandidates } from "../utils/twsExportMapper";
 
 export function CalculatorPage() {
   const {
@@ -55,7 +56,7 @@ export function CalculatorPage() {
   const [marketError, setMarketError] = useState<string | null>(null);
 
   const [result, setResult] = useState<CalculatorComputeResponse | null>(null);
-  const [selectedOrderKeys, setSelectedOrderKeys] = useState<Set<string>>(
+  const [selectedExportKeys, setSelectedExportKeys] = useState<Set<string>>(
     () => new Set(),
   );
   const [computing, setComputing] = useState(false);
@@ -160,20 +161,11 @@ export function CalculatorPage() {
         const res = await computeStrategy(request, controller.signal);
         if (!controller.signal.aborted) {
           setResult(res);
-          setSelectedOrderKeys((prev) => {
+          setSelectedExportKeys((prev) => {
             if (prev.size === 0) return prev;
-            const nextValid = new Set<string>();
-            if (
-              res.mode === "new" &&
-              res.holdings.some((lot) => lot.type === "base" && lot.shares >= 1)
-            ) {
-              nextValid.add("initial-base");
-            }
-            res.future_grid.forEach((lvl) => {
-              if (lvl.buy_shares >= 1) {
-                nextValid.add(`future-grid-L${lvl.level}`);
-              }
-            });
+            const nextValid = new Set(
+              buildExportCandidates(res).map((item) => item.key),
+            );
             const pruned = new Set<string>();
             prev.forEach((key) => {
               if (nextValid.has(key)) pruned.add(key);
@@ -326,57 +318,15 @@ export function CalculatorPage() {
   );
 
   const handleSaveParams = useCallback(async () => {
-    const sym = form.symbol.trim().toUpperCase();
-    const baseRatio = pctInputToRatio(form.base_ratio_pct);
-    const gridStepPct = pctInputToRatio(form.grid_step_pct_input);
-    const trailBufferPct = pctInputToRatio(form.trail_buffer_pct_input);
-    const stopLimitSlippagePct = pctInputToRatio(
-      form.stop_limit_slippage_pct_input,
-    );
-    const maxDepthPct = pctInputToRatio(form.max_depth_pct_input);
-
-    if (
-      !sym ||
-      !baseRatio ||
-      !gridStepPct ||
-      !trailBufferPct ||
-      !stopLimitSlippagePct ||
-      !maxDepthPct
-    ) {
-      notify("error", "參數不完整", "請確認代號、底倉比例與各項百分比為有效數值");
+    const { symbol: sym, payload, error } = buildUpsertHoldingPayload(form);
+    if (error || !sym || !payload) {
+      notify("error", "參數不完整", error ?? "請確認策略參數設定");
       return;
     }
 
-    const feeRatePct =
-      form.fee_preset === "zero"
-        ? "0.000000"
-        : (pctInputToRatio(form.fee_rate_pct_input || "0") ?? "0.000000");
-    const trimmedMaxPct = form.fee_max_pct_input.trim();
-    const feeMaxPct =
-      form.fee_preset === "zero" || trimmedMaxPct === ""
-        ? null
-        : pctInputToRatio(trimmedMaxPct);
-
     setSaving(true);
     try {
-      const updated = await upsertHolding(sym, {
-        budget: form.budget.trim(),
-        initial_price: form.initial_price.trim(),
-        base_ratio: baseRatio,
-        grid_step_pct: gridStepPct,
-        trail_buffer_pct: trailBufferPct,
-        stop_limit_slippage_pct: stopLimitSlippagePct,
-        max_depth_pct: maxDepthPct,
-        fee_preset: form.fee_preset,
-        ...(form.fee_preset !== "zero"
-          ? {
-              fee_per_share: form.fee_per_share.trim() || "0",
-              fee_rate_pct: feeRatePct,
-              fee_min: form.fee_min.trim() || "0",
-              fee_max_pct: feeMaxPct,
-            }
-          : {}),
-      });
+      const updated = await upsertHolding(sym, payload);
 
       setLoadedHolding(updated);
       setSimulateNewMode(false);
@@ -393,8 +343,8 @@ export function CalculatorPage() {
     }
   }, [form, refreshSymbols, notify]);
 
-  const handleToggleOrderKey = useCallback((key: string) => {
-    setSelectedOrderKeys((prev) => {
+  const handleToggleExportKey = useCallback((key: string) => {
+    setSelectedExportKeys((prev) => {
       const next = new Set(prev);
       if (next.has(key)) {
         next.delete(key);
@@ -405,8 +355,8 @@ export function CalculatorPage() {
     });
   }, []);
 
-  const handleToggleOrderKeys = useCallback((keys: string[], checked: boolean) => {
-    setSelectedOrderKeys((prev) => {
+  const handleToggleExportKeys = useCallback((keys: string[], checked: boolean) => {
+    setSelectedExportKeys((prev) => {
       const next = new Set(prev);
       for (const key of keys) {
         if (checked) {
@@ -481,9 +431,9 @@ export function CalculatorPage() {
               <ExportSelectionBar
                 result={result}
                 currentPrice={form.current_price.trim() || null}
-                selectedKeys={selectedOrderKeys}
-                onSelectAll={(keys) => setSelectedOrderKeys(new Set(keys))}
-                onClearSelection={() => setSelectedOrderKeys(new Set())}
+                selectedKeys={selectedExportKeys}
+                onSelectAll={(keys) => setSelectedExportKeys(new Set(keys))}
+                onClearSelection={() => setSelectedExportKeys(new Set())}
                 onExportedCsv={(filename, rowCount) => {
                   notify(
                     "success",
@@ -495,15 +445,15 @@ export function CalculatorPage() {
               <HoldingsLotsTable
                 holdings={result.holdings}
                 mode={result.mode}
-                selectedKeys={selectedOrderKeys}
-                onToggleKey={handleToggleOrderKey}
-                onToggleKeys={handleToggleOrderKeys}
+                selectedKeys={selectedExportKeys}
+                onToggleKey={handleToggleExportKey}
+                onToggleKeys={handleToggleExportKeys}
               />
               <FutureGridTable
                 levels={result.future_grid}
-                selectedKeys={selectedOrderKeys}
-                onToggleKey={handleToggleOrderKey}
-                onToggleKeys={handleToggleOrderKeys}
+                selectedKeys={selectedExportKeys}
+                onToggleKey={handleToggleExportKey}
+                onToggleKeys={handleToggleExportKeys}
               />
             </>
           ) : (

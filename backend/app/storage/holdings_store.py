@@ -38,7 +38,6 @@ from app.core.strategy import (
     validate_symbol,
 )
 from app.db.models import HoldingLotModel, HoldingModel
-from app.providers.base import Clock, SystemClock
 
 UNSET: Final[object] = object()
 DEFAULT_SESSION_ID: Final[str] = "default"
@@ -263,19 +262,13 @@ class SqlAlchemyHoldingsStore:
         session_factory: sessionmaker[Session],
         *,
         session_id: str = DEFAULT_SESSION_ID,
-        clock: Clock | None = None,
         max_symbols: int | None = None,
         max_lots_per_symbol: int | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._session_id = session_id
-        self._clock: Clock = clock or SystemClock()
         self._max_symbols = max_symbols
         self._max_lots_per_symbol = max_lots_per_symbol
-
-    @property
-    def session_id(self) -> str:
-        return self._session_id
 
     def _find_holding(
         self,

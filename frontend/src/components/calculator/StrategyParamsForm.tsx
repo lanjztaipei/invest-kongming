@@ -29,7 +29,6 @@ interface NumberInputProps {
   suffix?: string;
   step?: string;
   placeholder?: string;
-  helper?: string;
 }
 
 function NumberInput({
@@ -42,7 +41,6 @@ function NumberInput({
   suffix,
   step = "any",
   placeholder,
-  helper,
 }: NumberInputProps) {
   return (
     <div>
@@ -77,7 +75,6 @@ function NumberInput({
           </span>
         )}
       </div>
-      {helper && <p className="mt-1 text-[11px] text-slate-500">{helper}</p>}
     </div>
   );
 }

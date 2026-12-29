@@ -16,7 +16,6 @@
 *.ps1 text eol=crlf
 
 # Binary files
-*.xlsx binary
 *.png binary
 *.jpg binary
 *.jpeg binary

@@ -37,7 +37,7 @@ logger = logging.getLogger("app")
 HTTP_STATUS_CODE_MAP: dict[int, str] = {
     403: "FORBIDDEN",
     404: "NOT_FOUND",
-    409: "BASE_LOT_EXISTS",
+    409: "CONFLICT",
     422: "VALIDATION_ERROR",
     429: "RATE_LIMITED",
 }
@@ -165,9 +165,7 @@ def create_app(
 
         app_instance.state.settings = resolved_settings
         app_instance.state.clock = active_clock
-        app_instance.state.db_engine = active_engine
         app_instance.state.db_session_factory = session_factory
-        app_instance.state.atr_cache_repo = atr_cache_repo
         app_instance.state.market_provider = MarketDataProvider(
             fetcher=active_fetcher,
             cache_repo=atr_cache_repo,

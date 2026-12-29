@@ -96,9 +96,7 @@ def test_lifespan_initializes_resources_logging_and_ca_bundle_once(
         assert ca_calls == 1
         assert logging.getLogger("app").level == logging.DEBUG
         assert app.state.settings is cfg
-        assert app.state.db_engine is not None
         assert app.state.db_session_factory is not None
-        assert app.state.atr_cache_repo is not None
         assert app.state.market_provider is not None
         assert app.state.demo_session_manager is not None
 

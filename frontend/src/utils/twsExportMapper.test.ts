@@ -3,7 +3,7 @@ import type { CalculatorComputeResponse } from "../types/api";
 import {
   buildExportCandidates,
   collectSelectedExportOrders,
-} from "./orderMapper";
+} from "./twsExportMapper";
 
 function makeSampleResponse(
   overrides: Partial<CalculatorComputeResponse> = {},
@@ -90,7 +90,7 @@ function makeSampleResponse(
   };
 }
 
-describe("orderMapper utilities", () => {
+describe("twsExportMapper utilities", () => {
   it("maps only independent future_grid buy orders in rebalance mode, skipping existing lots and 0-share levels", () => {
     const res = makeSampleResponse();
     const candidates = buildExportCandidates(res);

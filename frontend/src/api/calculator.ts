@@ -1,11 +1,10 @@
 import type {
-  ApiErrorBody,
   CalculatorComputeRequest,
   CalculatorComputeResponse,
   ExportTwsCsvRequest,
   ExportTwsCsvResult,
 } from "../types/api";
-import { ApiError, apiRequest } from "./client";
+import { apiFetch, apiRequest } from "./client";
 
 export function computeStrategy(
   payload: CalculatorComputeRequest,
@@ -32,38 +31,15 @@ export function parseCsvFilename(
 export async function exportTwsBasketCsv(
   payload: ExportTwsCsvRequest,
 ): Promise<ExportTwsCsvResult> {
-  const response = await fetch("/api/v1/calculator/export-tws-csv", {
-    method: "POST",
-    credentials: "same-origin",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "text/csv, application/json",
+  const response = await apiFetch(
+    "/api/v1/calculator/export-tws-csv",
+    {
+      method: "POST",
+      body: payload,
+      accept: "text/csv, application/json",
     },
-    body: JSON.stringify(payload),
-  });
-
-  if (!response.ok) {
-    let body: ApiErrorBody | null = null;
-    try {
-      const parsed = (await response.json()) as Partial<ApiErrorBody>;
-      if (parsed && typeof parsed.message === "string") {
-        body = {
-          code:
-            typeof parsed.code === "string"
-              ? parsed.code
-              : `HTTP_${response.status}`,
-          message: parsed.message,
-        };
-      }
-    } catch {
-      body = null;
-    }
-    throw new ApiError(
-      response.status,
-      body?.code ?? `HTTP_${response.status}`,
-      body?.message ?? `匯出失敗（HTTP ${response.status}）`,
-    );
-  }
+    "匯出失敗",
+  );
 
   const csvText = await response.text();
   const filename = parseCsvFilename(

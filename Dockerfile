@@ -36,7 +36,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PORT="8080" \
     RUN_MIGRATIONS="true"
 
-# Install runtime-only Python dependencies (excludes dev & optional ibkr extras)
+# Install runtime-only Python dependencies (excludes dev dependencies)
 COPY backend/pyproject.toml backend/uv.lock backend/.python-version ./
 RUN uv sync --frozen --no-dev
 

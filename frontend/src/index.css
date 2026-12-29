@@ -10,8 +10,4 @@
     font-family: var(--font-sans);
     color-scheme: light;
   }
-
-  .tabular-nums {
-    font-variant-numeric: tabular-nums;
-  }
 }

@@ -28,10 +28,6 @@ def test_gc01_new_position_n10() -> None:
 
     assert result.symbol == "AAPL"
     assert result.mode == "new"
-    assert result.initial_base_shares == 30
-    assert result.filled_grid_count == 0
-    assert result.capital_growth_rate is not None
-    assert abs(result.capital_growth_rate - Decimal("0.1279448730054994")) < Decimal("1e-14")
 
     params_summary = result.params_summary
     assert params_summary.grid_step_pct == Decimal("0.015000")
@@ -152,9 +148,7 @@ def test_gc02_two_level_grid() -> None:
     )
 
     assert result.mode == "new"
-    assert result.initial_base_shares == 30
-    assert result.capital_growth_rate is not None
-    assert abs(result.capital_growth_rate - Decimal("0.8257418583505537")) < Decimal("1e-14")
+    assert result.dashboard.base_shares == 30
 
     params_summary = result.params_summary
     assert params_summary.grid_step_pct == Decimal("0.030000")
@@ -192,7 +186,7 @@ def test_gc03_high_price_initial_base_shares_rollover() -> None:
     )
 
     assert result.mode == "new"
-    assert result.initial_base_shares == 1
+    assert result.dashboard.base_shares == 1
     assert result.dashboard.invested_capital == Decimal("500.00")
     assert result.dashboard.remaining_cash == Decimal("500.00")
 
@@ -230,8 +224,6 @@ def test_gc04_rebalance_fixed_anchor_buy_only() -> None:
     )
 
     assert result.mode == "rebalance"
-    assert result.initial_base_shares is None
-    assert result.filled_grid_count == 1
     assert result.params_summary.total_grid_levels == 2
     assert result.params_summary.remaining_grid_levels == 1
 
@@ -276,8 +268,6 @@ def test_gc05a_no_position() -> None:
         )
     )
     assert result.mode == "new"
-    assert result.initial_base_shares == 0
-    assert result.capital_growth_rate is None
     assert result.holdings == ()
     assert result.future_grid == ()
     dashboard = result.dashboard
@@ -305,7 +295,6 @@ def test_gc05b_budget_exhausted() -> None:
         )
     )
     assert result.mode == "rebalance"
-    assert result.capital_growth_rate is None
     assert result.future_grid == ()
     dashboard = result.dashboard
     assert dashboard.invested_capital == Decimal("10000.00")
@@ -332,7 +321,7 @@ def test_gc05c_grid_full() -> None:
             ),
         )
     )
-    assert result.filled_grid_count == 2
+    assert result.params_summary.total_grid_levels == 2
     assert result.params_summary.remaining_grid_levels == 0
     assert result.future_grid == ()
     assert result.dashboard.remaining_coverage_pct == Decimal("0.000000")

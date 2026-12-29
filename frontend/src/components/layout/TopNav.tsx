@@ -7,13 +7,12 @@ import { ConfirmDialog } from "../common/ConfirmDialog";
 interface NavItem {
   id: NavTab;
   label: string;
-  enLabel: string;
   Icon: typeof Calculator;
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { id: "calculator", label: "策略試算", enLabel: "Calculator", Icon: Calculator },
-  { id: "holdings", label: "持股管理", enLabel: "Holdings", Icon: Briefcase },
+  { id: "calculator", label: "策略試算", Icon: Calculator },
+  { id: "holdings", label: "持股管理", Icon: Briefcase },
 ];
 
 export function TopNav() {

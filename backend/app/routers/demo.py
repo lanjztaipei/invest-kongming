@@ -39,11 +39,11 @@ def reset_demo_session(
         raise ForbiddenError("此端點僅於 demo 模式下啟用", code="DEMO_MODE_ONLY")
 
     cookie_value = request.cookies.get(settings.demo_cookie_name)
-    resolved = manager.reset_session(
+    session_id = manager.reset_session(
         cookie_value,
         before_create=lambda: enforce_demo_session_creation_rate_limit(request),
     )
-    request.state.session_id = resolved.session_id
-    request.state.demo_session_cookie_value = resolved.session_id
-    set_demo_session_cookie(response, settings, resolved.session_id)
+    request.state.session_id = session_id
+    request.state.demo_session_cookie_value = session_id
+    set_demo_session_cookie(response, settings, session_id)
     return DemoResetResponse(reset=True, symbols=list(DEMO_SEED_SYMBOLS))

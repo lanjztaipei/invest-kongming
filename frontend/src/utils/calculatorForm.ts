@@ -5,10 +5,11 @@ import type {
   HoldingResponse,
   LotInput,
   MarketDataResponse,
+  UpsertHoldingRequest,
 } from "../types/api";
 import { FEE_PRESET_MAP } from "./fees";
 
-export interface CalculatorFormState {
+export interface HoldingFormState {
   symbol: string;
   budget: string;
   initial_price: string;
@@ -29,6 +30,9 @@ export interface CalculatorFormState {
   fee_min: string;
   /** Stored as human percentage string in form, e.g. "1" for 0.01, or "" for no cap */
   fee_max_pct_input: string;
+}
+
+export interface CalculatorFormState extends HoldingFormState {
   current_price: string;
 }
 
@@ -195,6 +199,87 @@ function isValidDecimalString(value: string): boolean {
   } catch {
     return false;
   }
+}
+
+export function buildUpsertHoldingPayload(form: HoldingFormState): {
+  symbol: string | null;
+  payload: UpsertHoldingRequest | null;
+  error: string | null;
+} {
+  const symbol = form.symbol.trim().toUpperCase();
+  if (!symbol) {
+    return { symbol: null, payload: null, error: "請輸入美股代號" };
+  }
+
+  const baseRatio = pctInputToRatio(form.base_ratio_pct);
+  const gridStepPct = pctInputToRatio(form.grid_step_pct_input);
+  const trailBufferPct = pctInputToRatio(form.trail_buffer_pct_input);
+  const stopLimitSlippagePct = pctInputToRatio(
+    form.stop_limit_slippage_pct_input,
+  );
+  const maxDepthPct = pctInputToRatio(form.max_depth_pct_input);
+
+  if (
+    !baseRatio ||
+    !gridStepPct ||
+    !trailBufferPct ||
+    !stopLimitSlippagePct ||
+    !maxDepthPct
+  ) {
+    return {
+      symbol: null,
+      payload: null,
+      error: "請確認代號、底倉比例與各項百分比為有效數值",
+    };
+  }
+
+  const feeRatePct =
+    form.fee_preset === "zero"
+      ? "0.000000"
+      : pctInputToRatio(form.fee_rate_pct_input || "0");
+  if (!feeRatePct) {
+    return {
+      symbol: null,
+      payload: null,
+      error: "請輸入有效的手續費比例（rate_pct）",
+    };
+  }
+
+  const trimmedMaxPct = form.fee_max_pct_input.trim();
+  const feeMaxPct =
+    form.fee_preset === "zero" || trimmedMaxPct === ""
+      ? null
+      : pctInputToRatio(trimmedMaxPct);
+  if (form.fee_preset !== "zero" && trimmedMaxPct !== "" && !feeMaxPct) {
+    return {
+      symbol: null,
+      payload: null,
+      error: "請輸入有效的手續費上限（max_pct）",
+    };
+  }
+
+  return {
+    symbol,
+    error: null,
+    payload: {
+      budget: form.budget.trim(),
+      initial_price: form.initial_price.trim(),
+      base_ratio: baseRatio,
+      grid_step_pct: gridStepPct,
+      trail_buffer_pct: trailBufferPct,
+      stop_limit_slippage_pct: stopLimitSlippagePct,
+      max_depth_pct: maxDepthPct,
+      fee_preset: form.fee_preset,
+      ...(form.fee_preset !== "zero"
+        ? {
+            fee_per_share: form.fee_per_share.trim() || "0",
+            fee_rate_pct: feeRatePct,
+            fee_min: form.fee_min.trim() || "0",
+            fee_max_pct: feeMaxPct,
+          }
+        : {}),
+    },
+  };
 }
 
 export function buildComputeRequest(

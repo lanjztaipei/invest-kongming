@@ -3,10 +3,11 @@ import { useEffect, useState, type FormEvent } from "react";
 import { fetchMarketData, getErrorMessage, upsertHolding } from "../../api";
 import type { FeePreset, HoldingResponse, MarketDataResponse } from "../../types/api";
 import {
+  buildUpsertHoldingPayload,
   feePresetPatch,
-  pctInputToRatio,
-  ratioToPctInput,
+  formFromHolding,
   suggestParamsFromAtr,
+  type HoldingFormState,
 } from "../../utils/calculatorForm";
 import { FEE_PRESET_MAP, FEE_PRESET_OPTIONS } from "../../utils/fees";
 import { formatPercent } from "../../utils/format";
@@ -19,45 +20,14 @@ export interface UpsertHoldingModalProps {
   onClose: () => void;
 }
 
-interface FormState {
-  symbol: string;
-  budget: string;
-  initial_price: string;
-  base_ratio_pct: string;
-  grid_step_pct_input: string;
-  trail_buffer_pct_input: string;
-  stop_limit_slippage_pct_input: string;
-  max_depth_pct_input: string;
-  fee_preset: FeePreset;
-  fee_per_share: string;
-  fee_rate_pct_input: string;
-  fee_min: string;
-  fee_max_pct_input: string;
-}
-
 function buildInitialState(
   mode: "create" | "edit",
   holding: HoldingResponse | null,
-): FormState {
+): HoldingFormState {
   if (mode === "edit" && holding) {
-    return {
-      symbol: holding.symbol,
-      budget: holding.budget,
-      initial_price: holding.initial_price,
-      base_ratio_pct: ratioToPctInput(holding.base_ratio, "30"),
-      grid_step_pct_input: ratioToPctInput(holding.grid_step_pct, "2"),
-      trail_buffer_pct_input: ratioToPctInput(holding.trail_buffer_pct, "0.5"),
-      stop_limit_slippage_pct_input: ratioToPctInput(
-        holding.stop_limit_slippage_pct,
-        "0.2",
-      ),
-      max_depth_pct_input: ratioToPctInput(holding.max_depth_pct, "20"),
-      fee_preset: holding.fee_preset,
-      fee_per_share: holding.fee_per_share,
-      fee_rate_pct_input: ratioToPctInput(holding.fee_rate_pct, "0"),
-      fee_min: holding.fee_min,
-      fee_max_pct_input: ratioToPctInput(holding.fee_max_pct, ""),
-    };
+    const { current_price: _unused, ...holdingForm } = formFromHolding(holding);
+    void _unused;
+    return holdingForm;
   }
   return {
     symbol: "",
@@ -79,7 +49,7 @@ export function UpsertHoldingModal({
   onSaved,
   onClose,
 }: UpsertHoldingModalProps) {
-  const [form, setForm] = useState<FormState>(() =>
+  const [form, setForm] = useState<HoldingFormState>(() =>
     buildInitialState(mode, initialHolding),
   );
   const [fetchingMarket, setFetchingMarket] = useState(false);
@@ -110,7 +80,7 @@ export function UpsertHoldingModal({
     return null;
   }
 
-  const updateField = (patch: Partial<FormState>) => {
+  const updateField = (patch: Partial<HoldingFormState>) => {
     setForm((prev) => ({ ...prev, ...patch }));
   };
 
@@ -154,69 +124,16 @@ export function UpsertHoldingModal({
     event.preventDefault();
     setError(null);
 
-    const sym = form.symbol.trim().toUpperCase();
-    if (!sym) {
-      setError("請輸入美股代號");
-      return;
-    }
-
-    const baseRatio = pctInputToRatio(form.base_ratio_pct);
-    const gridStepPct = pctInputToRatio(form.grid_step_pct_input);
-    const trailBufferPct = pctInputToRatio(form.trail_buffer_pct_input);
-    const stopLimitSlippagePct = pctInputToRatio(
-      form.stop_limit_slippage_pct_input,
-    );
-    const maxDepthPct = pctInputToRatio(form.max_depth_pct_input);
-
-    if (
-      !baseRatio ||
-      !gridStepPct ||
-      !trailBufferPct ||
-      !stopLimitSlippagePct ||
-      !maxDepthPct
-    ) {
-      setError("請輸入有效的底倉比例與各項接刀百分比參數");
-      return;
-    }
-
-    const feeRatePct =
-      form.fee_preset === "zero"
-        ? "0.000000"
-        : pctInputToRatio(form.fee_rate_pct_input || "0");
-    if (!feeRatePct) {
-      setError("請輸入有效的手續費比例（rate_pct）");
-      return;
-    }
-    const trimmedMaxPct = form.fee_max_pct_input.trim();
-    const feeMaxPct =
-      form.fee_preset === "zero" || trimmedMaxPct === ""
-        ? null
-        : pctInputToRatio(trimmedMaxPct);
-    if (form.fee_preset !== "zero" && trimmedMaxPct !== "" && !feeMaxPct) {
-      setError("請輸入有效的手續費上限（max_pct）");
+    const { symbol: sym, payload, error: validationError } =
+      buildUpsertHoldingPayload(form);
+    if (validationError || !sym || !payload) {
+      setError(validationError ?? "請輸入有效的策略參數");
       return;
     }
 
     setSubmitting(true);
     try {
-      const saved = await upsertHolding(sym, {
-        budget: form.budget.trim(),
-        initial_price: form.initial_price.trim(),
-        base_ratio: baseRatio,
-        grid_step_pct: gridStepPct,
-        trail_buffer_pct: trailBufferPct,
-        stop_limit_slippage_pct: stopLimitSlippagePct,
-        max_depth_pct: maxDepthPct,
-        fee_preset: form.fee_preset,
-        ...(form.fee_preset !== "zero"
-          ? {
-              fee_per_share: form.fee_per_share.trim() || "0",
-              fee_rate_pct: feeRatePct,
-              fee_min: form.fee_min.trim() || "0",
-              fee_max_pct: feeMaxPct,
-            }
-          : {}),
-      });
+      const saved = await upsertHolding(sym, payload);
       onSaved(saved, mode === "create");
     } catch (err) {
       setError(getErrorMessage(err, "儲存標的參數失敗"));
