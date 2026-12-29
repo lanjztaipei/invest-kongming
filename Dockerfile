@@ -18,7 +18,7 @@ RUN npm run build
 # =============================================================================
 # Stage 2: Minimal Python 3.12 runtime serving FastAPI + static SPA bundle
 # =============================================================================
-FROM python:3.12-slim AS runtime
+FROM python:3.15-slim AS runtime
 
 COPY --from=ghcr.io/astral-sh/uv:0.13 /uv /bin/uv
 
