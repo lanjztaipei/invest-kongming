@@ -93,6 +93,35 @@ function Ensure-DockerRunning {
     throw "Timed out waiting for Docker Desktop daemon to become ready (${TimeoutSeconds}s). Please check Docker Desktop and try again."
 }
 
+function Ensure-BackendVenv {
+    param([string]$Dir)
+
+    $venvDir = Join-Path $Dir ".venv"
+    $activatePath = Join-Path $venvDir "Scripts\activate"
+    if (-not (Test-Path $activatePath)) {
+        return
+    }
+
+    $match = Select-String -Path $activatePath -Pattern "^VIRTUAL_ENV='(.+)'$" | Select-Object -First 1
+    if ($match) {
+        $recordedPath = $match.Matches[0].Groups[1].Value.TrimEnd('\', '/')
+        $expectedPath = $venvDir.TrimEnd('\', '/')
+        if ($recordedPath -ine $expectedPath) {
+            Write-Host "[dev] Detected relocated backend .venv (was '$recordedPath'). Rebuilding with uv sync..." -ForegroundColor Yellow
+            Remove-Item -Recurse -Force $venvDir
+            Push-Location $Dir
+            try {
+                uv sync
+                if ($LASTEXITCODE -ne 0) {
+                    throw "Failed to rebuild backend virtual environment with uv sync."
+                }
+            } finally {
+                Pop-Location
+            }
+        }
+    }
+}
+
 Write-Host "[dev] Checking required tools (docker, uv, npm)..." -ForegroundColor Cyan
 Require-Command "docker"
 Require-Command "uv"
@@ -137,6 +166,8 @@ for ($i = 0; $i -lt 30; $i++) {
 if (-not $pgReady) {
     throw "Timed out waiting for PostgreSQL container '$PgContainerName' to become ready."
 }
+
+Ensure-BackendVenv -Dir $BackendDir
 
 Write-Host "[dev] Running Alembic migrations (alembic upgrade head)..." -ForegroundColor Cyan
 Push-Location $BackendDir
